@@ -171,3 +171,47 @@ fn test_mnist_root_data_loads_and_validates() {
     assert!(test_images.iter().all(|img| img.len() == 784));
     assert!(test_labels.iter().all(|&lbl| lbl < 10));
 }
+
+fn write_synthetic_idx(dir: &std::path::Path, prefix: &str, count: u32, labels: &[u8]) {
+    let mut img_f = std::fs::File::create(dir.join(format!("{}-images-idx3-ubyte", prefix))).unwrap();
+    img_f.write_all(&2051u32.to_be_bytes()).unwrap();
+    img_f.write_all(&count.to_be_bytes()).unwrap();
+    img_f.write_all(&28u32.to_be_bytes()).unwrap();
+    img_f.write_all(&28u32.to_be_bytes()).unwrap();
+    for idx in 0..count {
+        let pixel = if idx == 0 { 0u8 } else { 255u8 };
+        img_f.write_all(&vec![pixel; 784]).unwrap();
+    }
+
+    let mut lbl_f = std::fs::File::create(dir.join(format!("{}-labels-idx1-ubyte", prefix))).unwrap();
+    lbl_f.write_all(&2049u32.to_be_bytes()).unwrap();
+    lbl_f.write_all(&(labels.len() as u32).to_be_bytes()).unwrap();
+    lbl_f.write_all(labels).unwrap();
+}
+
+#[test]
+fn test_mnist_dataset_train_and_test_split() {
+    let base = std::env::temp_dir().join(format!("mnist_dataset_split_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+
+    write_synthetic_idx(&base, "train", 2, &[4u8, 9u8]);
+    write_synthetic_idx(&base, "t10k", 1, &[2u8]);
+
+    let ds = neuromorphic_engine::mnist::MnistDataset::load_from_dir(base.to_str().unwrap()).unwrap();
+    assert_eq!(ds.train.images.len(), 2);
+    assert_eq!(ds.train.labels, vec![4, 9]);
+    assert_eq!(ds.train.images[0][0], 0.0);
+    assert_eq!(ds.train.images[1][783], 1.0);
+    assert_eq!(ds.test.images.len(), 1);
+    assert_eq!(ds.test.labels, vec![2]);
+
+    // Mismatched image/label length returns InvalidData
+    write_synthetic_idx(&base, "t10k", 1, &[2u8, 3u8]);
+    let err = neuromorphic_engine::mnist::MnistDataset::load_from_dir(base.to_str().unwrap())
+        .err()
+        .expect("Expected mismatched length to error");
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+
+    let _ = std::fs::remove_dir_all(&base);
+}

@@ -103,3 +103,66 @@ pub fn load_mnist_images(path: &str) -> Result<Vec<Vec<f32>>> {
 
     Ok(images)
 }
+
+pub struct MnistSplit {
+    pub images: Vec<Vec<f32>>,
+    pub labels: Vec<u8>,
+}
+
+pub struct MnistDataset {
+    pub train: MnistSplit,
+    pub test: MnistSplit,
+}
+
+fn validate_split(name: &str, images: Vec<Vec<f32>>, labels: Vec<u8>) -> Result<MnistSplit> {
+    if images.is_empty() {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            format!("MNIST {} split is empty", name),
+        ));
+    }
+    if images.len() != labels.len() {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            format!(
+                "MNIST {} split length mismatch: {} images vs {} labels",
+                name,
+                images.len(),
+                labels.len()
+            ),
+        ));
+    }
+    if !images
+        .iter()
+        .all(|img| img.len() == 784 && img.iter().all(|&p| p.is_finite() && (0.0..=1.0).contains(&p)))
+    {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            format!("MNIST {} split contains invalid image dimensions or pixel values", name),
+        ));
+    }
+    if !labels.iter().all(|&lbl| lbl < 10) {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            format!("MNIST {} split contains label >= 10", name),
+        ));
+    }
+    Ok(MnistSplit { images, labels })
+}
+
+impl MnistDataset {
+    pub fn load_from_dir(dir: &str) -> Result<Self> {
+        let base = Path::new(dir);
+        let path_str = |file: &str| base.join(file).to_string_lossy().into_owned();
+
+        let train_images = load_mnist_images(&path_str("train-images-idx3-ubyte"))?;
+        let train_labels = load_mnist_labels(&path_str("train-labels-idx1-ubyte"))?;
+        let test_images = load_mnist_images(&path_str("t10k-images-idx3-ubyte"))?;
+        let test_labels = load_mnist_labels(&path_str("t10k-labels-idx1-ubyte"))?;
+
+        Ok(Self {
+            train: validate_split("train", train_images, train_labels)?,
+            test: validate_split("test", test_images, test_labels)?,
+        })
+    }
+}

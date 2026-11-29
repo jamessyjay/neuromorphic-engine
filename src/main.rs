@@ -38,6 +38,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut parsed_ticks = DEFAULT_SIMULATION_TICKS;
     let mut save_path: Option<String> = None;
     let mut load_path: Option<String> = None;
+    let mut eval_tier: Option<u8> = None;
+    let mut eval_out = String::from("reports/eval_phase0_baseline.json");
     
     if is_ui_test {
         parsed_ticks = 50_000;
@@ -59,6 +61,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         if args[i] == "--load-path" && i + 1 < args.len() {
             load_path = Some(args[i+1].clone());
         }
+        if args[i] == "--eval-tier" {
+            if i + 1 >= args.len() {
+                return Err("Missing value for --eval-tier (expected 0, 1, 2, or all)".into());
+            }
+            let raw = args[i + 1].as_str();
+            let parsed = if raw == "all" {
+                2
+            } else {
+                raw.parse::<u8>().map_err(|_| {
+                    format!("Invalid --eval-tier value '{}' (expected 0, 1, 2, or all)", raw)
+                })?
+            };
+            if parsed > 2 {
+                return Err(format!("Unsupported --eval-tier value '{}' (expected 0, 1, 2, or all)", raw).into());
+            }
+            eval_tier = Some(parsed);
+        }
+        if args[i] == "--eval-out" {
+            if i + 1 >= args.len() {
+                return Err("Missing value for --eval-out".into());
+            }
+            eval_out = args[i + 1].clone();
+        }
     }
 
     let (tx, _rx) = broadcast::channel(100);
@@ -74,6 +99,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             wakefulness_multiplier: 1.0,
             thermal_noise_scale: 1.0,
     };
+
+    if let Some(tier) = eval_tier {
+        let scorecard = neuromorphic_engine::eval::run_eval_tier(
+            tier,
+            &default_env,
+            "data",
+            Some(&eval_out),
+        )?;
+        scorecard.print_summary();
+        println!("Saved evaluation scorecard to {}", eval_out);
+        return Ok(());
+    }
+
     let shared_env = Arc::new(Mutex::new(default_env));
 
     
