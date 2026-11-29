@@ -99,3 +99,75 @@ fn test_retina_stimulation() {
     
     assert!(white_v < dark_v, "White pixels should be more hyperpolarized than dark pixels");
 }
+
+#[test]
+fn test_mnist_filename_variants_and_nested_dir_resolution() {
+    let base = std::env::temp_dir().join(format!("mnist_variant_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+
+    // 1. Dot-separated labels file queried via hyphenated path
+    let dot_labels = base.join("train-labels.idx1-ubyte");
+    let mut f = std::fs::File::create(&dot_labels).unwrap();
+    f.write_all(&2049u32.to_be_bytes()).unwrap();
+    f.write_all(&2u32.to_be_bytes()).unwrap();
+    f.write_all(&[3u8, 7u8]).unwrap();
+    f.flush().unwrap();
+
+    let labels = neuromorphic_engine::mnist::load_mnist_labels(
+        base.join("train-labels-idx1-ubyte").to_str().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(labels, vec![3, 7]);
+
+    // 2. Nested directory (e.g., t10k-images-idx3-ubyte/t10k-images-idx3-ubyte) queried via dot-separated path
+    let nested_dir = base.join("t10k-images-idx3-ubyte");
+    std::fs::create_dir_all(&nested_dir).unwrap();
+    let nested_file = nested_dir.join("t10k-images-idx3-ubyte");
+    let mut img_f = std::fs::File::create(&nested_file).unwrap();
+    img_f.write_all(&2051u32.to_be_bytes()).unwrap();
+    img_f.write_all(&1u32.to_be_bytes()).unwrap();
+    img_f.write_all(&1u32.to_be_bytes()).unwrap();
+    img_f.write_all(&2u32.to_be_bytes()).unwrap();
+    img_f.write_all(&[0u8, 255u8]).unwrap();
+    img_f.flush().unwrap();
+
+    let imgs = neuromorphic_engine::mnist::load_mnist_images(
+        base.join("t10k-images.idx3-ubyte").to_str().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(imgs, vec![vec![0.0, 1.0]]);
+
+    // 3. Missing file returns NotFound
+    let err = neuromorphic_engine::mnist::load_mnist_labels(
+        base.join("missing-labels-idx1-ubyte").to_str().unwrap(),
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn test_mnist_root_data_loads_and_validates() {
+    // Matches paths called in src/runner/modes.rs (hyphenated) and dot-separated equivalents
+    let train_images_hyphen = neuromorphic_engine::mnist::load_mnist_images("data/train-images-idx3-ubyte").unwrap();
+    let train_labels_hyphen = neuromorphic_engine::mnist::load_mnist_labels("data/train-labels-idx1-ubyte").unwrap();
+    let train_images_dot = neuromorphic_engine::mnist::load_mnist_images("data/train-images.idx3-ubyte").unwrap();
+    let train_labels_dot = neuromorphic_engine::mnist::load_mnist_labels("data/train-labels.idx1-ubyte").unwrap();
+
+    assert_eq!(train_images_hyphen.len(), 60_000);
+    assert_eq!(train_labels_hyphen.len(), 60_000);
+    assert_eq!(train_images_dot.len(), 60_000);
+    assert_eq!(train_labels_dot.len(), 60_000);
+    assert!(train_images_hyphen.iter().all(|img| img.len() == 784));
+    assert!(train_labels_hyphen.iter().all(|&lbl| lbl < 10));
+
+    let test_images = neuromorphic_engine::mnist::load_mnist_images("data/t10k-images.idx3-ubyte").unwrap();
+    let test_labels = neuromorphic_engine::mnist::load_mnist_labels("data/t10k-labels.idx1-ubyte").unwrap();
+
+    assert_eq!(test_images.len(), 10_000);
+    assert_eq!(test_labels.len(), 10_000);
+    assert!(test_images.iter().all(|img| img.len() == 784));
+    assert!(test_labels.iter().all(|&lbl| lbl < 10));
+}

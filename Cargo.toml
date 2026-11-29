@@ -34,7 +34,3 @@ path = "src/lib.rs"
 [[bin]]
 name = "neuromorphic-engine"
 path = "src/main.rs"
-
-[[bench]]
-name = "graph_benches"
-harness = false
