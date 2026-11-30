@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>02. Signal Dynamics, STDP &amp; Metabolism</title>
+  <link rel="stylesheet" href="shared/theme.css" />
+</head>
+<body>
+  <header id="atlas-nav" class="atlas-nav"></header>
+
+  <main class="container">
+    <section class="page-header">
+      <h1>02. Signal Dynamics, STDP Plasticity &amp; Metabolic Gating</h1>
+      <p>
+        Live simulation of Phase 1 biophysical equations from <a href="../../cuda/base_neuron.h"><code>cuda/base_neuron.h</code></a>
+        and <a href="../../cuda/base_neuron.cu"><code>cuda/base_neuron.cu</code></a>:
+        proximal NMDA integration, ATP hunger threshold gating, natural dendritic STDP traces, circular phase resonance, and metabolic hysteresis.
+      </p>
+    </section>
+
+    <section class="card" style="margin-bottom: 18px;">
+      <div class="card-header">
+        <div>
+          <h2 style="margin:0;">A. Membrane Potential, Proximal NMDA &amp; ATP-Gated Threshold (60 ms Window)</h2>
+          <div class="card-subtitle">Input pulses arrive at ticks 6, 18, 20, 34, 35. Adjust ATP to observe additive threshold shift.</div>
+        </div>
+        <span class="tag" id="sim-summary">-</span>
+      </div>
+
+      <div class="controls-panel">
+        <label class="control-item">
+          <div class="control-top"><span>Energy ATP</span><span class="val" id="val-atp">100.0</span></div>
+          <input id="sl-atp" type="range" min="1" max="100" step="1" value="100" />
+        </label>
+        <label class="control-item">
+          <div class="control-top"><span>Proximal EPSP Pulse (mV)</span><span class="val" id="val-epsp">22.0</span></div>
+          <input id="sl-epsp" type="range" min="5" max="45" step="1" value="22" />
+        </label>
+        <label class="control-item">
+          <div class="control-top"><span>Leak Coeff</span><span class="val" id="val-leak">1.0</span></div>
+          <input id="sl-leak" type="range" min="0.1" max="5.0" step="0.1" value="1.0" />
+        </label>
+        <label class="control-item" style="justify-content:center;">
+          <div class="control-top"><span>Distal Predictive Context (FLAG_IS_PREDICTIVE)</span></div>
+          <button type="button" class="pill" id="btn-pred" style="width:fit-content;">OFF (Nominal Coincidence)</button>
+        </label>
+      </div>
+
+      <div class="canvas-wrap">
+        <canvas id="canvas-membrane" width="1240" height="300"></canvas>
+      </div>
+      <div class="pill-row" style="margin-top:10px; margin-bottom:0;">
+        <span class="tag"><span class="swatch" style="background:#38bdf8; margin-right:5px;"></span>Soma Voltage (mV)</span>
+        <span class="tag"><span class="swatch" style="background:#a78bfa; margin-right:5px;"></span>Proximal Branch V (mV)</span>
+        <span class="tag"><span class="swatch" style="background:#f87171; margin-right:5px;"></span>Dynamic Threshold (mV)</span>
+        <span class="tag"><span class="swatch" style="background:#fbbf24; margin-right:5px;"></span>Predictive Boost Cap</span>
+        <span class="tag"><span class="swatch" style="background:#34d399; margin-right:5px;"></span>Spike Peak (+40 mV)</span>
+      </div>
+    </section>
+
+    <section class="card" style="margin-bottom: 18px;">
+      <div class="card-header">
+        <div>
+          <h2 style="margin:0;">B. Natural Dendritic STDP &amp; Anti-Hebbian Dopamine Modulation</h2>
+          <div class="card-subtitle">tau = 20 ms | LTP on target spike | Single-fire LTD gated by delivered_this_tick | Dale's Law preserves weight >= 0.01.</div>
+        </div>
+        <span class="tag ok" id="stdp-mode-tag">Hebbian (Reward)</span>
+      </div>
+
+      <div class="controls-panel">
+        <label class="control-item">
+          <div class="control-top"><span>Dopamine Multiplier</span><span class="val" id="val-dopa">1.0</span></div>
+          <input id="sl-dopa" type="range" min="-1.0" max="5.0" step="0.1" value="1.0" />
+        </label>
+        <label class="control-item">
+          <div class="control-top"><span>Dendritic local_trace (0..255)</span><span class="val" id="val-trace">180</span></div>
+          <input id="sl-trace" type="range" min="16" max="255" step="1" value="180" />
+        </label>
+        <label class="control-item">
+          <div class="control-top"><span>Current Weight (0.01..50.0)</span><span class="val" id="val-weight">10.0</span></div>
+          <input id="sl-weight" type="range" min="0.5" max="50.0" step="0.5" value="10.0" />
+        </label>
+      </div>
+
+      <div class="canvas-wrap">
+        <canvas id="canvas-stdp" width="1240" height="260"></canvas>
+      </div>
+    </section>
+
+    <section class="grid grid-2">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 style="margin:0;">C. Circular Phase Resonance (256-Tick Clock)</h2>
+            <div class="card-subtitle">gain = 1.0 - min(|p_src - p_tgt|, 256 - |d|) / 128</div>
+          </div>
+          <span class="tag ok" id="phase-readout">Gain: 1.00</span>
+        </div>
+
+        <div class="controls-panel">
+          <label class="control-item">
+            <div class="control-top"><span>Source internal_phase</span><span class="val" id="val-psrc">32</span></div>
+            <input id="sl-psrc" type="range" min="0" max="255" step="1" value="32" />
+          </label>
+          <label class="control-item">
+            <div class="control-top"><span>Target internal_phase</span><span class="val" id="val-ptgt">48</span></div>
+            <input id="sl-ptgt" type="range" min="0" max="255" step="1" value="48" />
+          </label>
+        </div>
+
+        <div class="svg-wrap">
+          <svg id="svg-phase" viewBox="0 0 420 260" xmlns="http://www.w3.org/2000/svg"></svg>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 style="margin:0;">D. Metabolic Hysteresis &amp; Phoenix Resurrection FSM</h2>
+            <div class="card-subtitle">ATP recovery = 1.5/ms asymptotic; spike = -25 ATP; Ca2+ >= 1000 fatal.</div>
+          </div>
+        </div>
+        <div class="svg-wrap">
+          <svg viewBox="0 0 560 320" xmlns="http://www.w3.org/2000/svg">
+            <rect width="560" height="320" fill="#0d1420" />
+            <defs>
+              <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#8ea3c2" />
+              </marker>
+            </defs>
+
+            <rect x="30" y="34" width="160" height="68" rx="8" fill="#121c2c" stroke="#34d399" stroke-width="2" />
+            <text x="110" y="60" text-anchor="middle" fill="#34d399" font-family="sans-serif" font-weight="700" font-size="13">ACTIVE</text>
+            <text x="110" y="79" text-anchor="middle" fill="#cbd5e1" font-family="monospace" font-size="10">is_alive=1, death=0</text>
+            <text x="110" y="93" text-anchor="middle" fill="#8ea3c2" font-family="monospace" font-size="10">ATP recovers +1.5/tick</text>
+
+            <rect x="350" y="34" width="180" height="68" rx="8" fill="#121c2c" stroke="#fbbf24" stroke-width="2" />
+            <text x="440" y="58" text-anchor="middle" fill="#fbbf24" font-family="sans-serif" font-weight="700" font-size="12">METABOLIC SHUTDOWN</text>
+            <text x="440" y="76" text-anchor="middle" fill="#cbd5e1" font-family="monospace" font-size="10">death_reason=4 (cannot fire)</text>
+            <text x="440" y="91" text-anchor="middle" fill="#8ea3c2" font-family="monospace" font-size="10">V clamped to V_rest</text>
+
+            <rect x="30" y="205" width="170" height="72" rx="8" fill="#121c2c" stroke="#38bdf8" stroke-width="2" />
+            <text x="115" y="230" text-anchor="middle" fill="#38bdf8" font-family="sans-serif" font-weight="700" font-size="12">COMATOSE (Normoxic)</text>
+            <text x="115" y="248" text-anchor="middle" fill="#cbd5e1" font-family="monospace" font-size="10">ATP &lt;= 0, O2 &gt;= 0.3</text>
+            <text x="115" y="263" text-anchor="middle" fill="#8ea3c2" font-family="monospace" font-size="10">Sleeps &amp; recovers ATP</text>
+
+            <rect x="340" y="205" width="190" height="72" rx="8" fill="#121c2c" stroke="#f87171" stroke-width="2" />
+            <text x="435" y="230" text-anchor="middle" fill="#f87171" font-family="sans-serif" font-weight="700" font-size="12">APOPTOSIS (is_alive = 0)</text>
+            <text x="435" y="248" text-anchor="middle" fill="#cbd5e1" font-family="monospace" font-size="10">tick &gt;= 5000 grace period</text>
+            <text x="435" y="263" text-anchor="middle" fill="#8ea3c2" font-family="monospace" font-size="10">Reasons: 1 ATP, 2 Ca2+, 3 Gluc</text>
+
+            <!-- Transitions -->
+            <line x1="190" y1="54" x2="346" y2="54" stroke="#fbbf24" stroke-width="1.6" marker-end="url(#arr)" />
+            <text x="268" y="47" text-anchor="middle" fill="#fbbf24" font-family="monospace" font-size="10">ATP &lt; 15.0</text>
+
+            <line x1="350" y1="82" x2="194" y2="82" stroke="#34d399" stroke-width="1.6" marker-end="url(#arr)" />
+            <text x="268" y="96" text-anchor="middle" fill="#34d399" font-family="monospace" font-size="10">ATP &gt;= 40.0</text>
+
+            <line x1="85" y1="102" x2="85" y2="201" stroke="#38bdf8" stroke-width="1.6" marker-end="url(#arr)" />
+            <text x="44" y="156" fill="#38bdf8" font-family="monospace" font-size="10">ATP &lt;= 0</text>
+            <line x1="145" y1="205" x2="145" y2="106" stroke="#34d399" stroke-width="1.6" marker-end="url(#arr)" />
+            <text x="152" y="156" fill="#34d399" font-family="monospace" font-size="10">Astrocyte +10 ATP</text>
+
+            <line x1="440" y1="102" x2="440" y2="201" stroke="#f87171" stroke-width="1.6" marker-end="url(#arr)" />
+            <text x="446" y="148" fill="#f87171" font-family="monospace" font-size="10">O2&lt;0.3 / Gluc&lt;0.1</text>
+            <text x="446" y="162" fill="#f87171" font-family="monospace" font-size="10">or Ca2+ &gt;= 1000</text>
+
+            <path d="M 340 286 Q 275 316 70 106" fill="none" stroke="#a78bfa" stroke-width="1.6" stroke-dasharray="4,3" marker-end="url(#arr)" />
+            <text x="275" y="308" text-anchor="middle" fill="#a78bfa" font-family="monospace" font-size="10">Phoenix Resurrection: dead_ticks &gt;= 1000 -&gt; full max_atp</text>
+          </svg>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="shared/engine-schema.js"></script>
+  <script>
+    (function () {
+      var S = window.NeuromorphicSchema;
+      S.renderNav("02_signal_dynamics_and_stdp.html");
+
+      var predictive = false;
+      var slAtp = document.getElementById("sl-atp");
+      var slEpsp = document.getElementById("sl-epsp");
+      var slLeak = document.getElementById("sl-leak");
+      var btnPred = document.getElementById("btn-pred");
+
+      var slDopa = document.getElementById("sl-dopa");
+      var slTrace = document.getElementById("sl-trace");
+      var slWeight = document.getElementById("sl-weight");
+
+      var slPsrc = document.getElementById("sl-psrc");
+      var slPtgt = document.getElementById("sl-ptgt");
+
+      btnPred.addEventListener("click", function () {
+        predictive = !predictive;
+        btnPred.className = predictive ? "pill active" : "pill";
+        btnPred.textContent = predictive ? "ON (Boost <= dyn_thresh - 1 mV)" : "OFF (Nominal Coincidence)";
+        drawMembrane();
+      });
+
+      function drawMembrane() {
+        var atp = parseFloat(slAtp.value);
+        var epsp = parseFloat(slEpsp.value);
+        var leak = parseFloat(slLeak.value);
+        document.getElementById("val-atp").textContent = atp.toFixed(1);
+        document.getElementById("val-epsp").textContent = epsp.toFixed(1);
+        document.getElementById("val-leak").textContent = leak.toFixed(1);
+
+        var data = S.simulateNeuronTrace({
+          ticks: 60,
+          atp: atp,
+          epspDrive: epsp,
+          leakCoeff: leak,
+          predictive: predictive
+        });
+
+        var spikes = data.filter(function (d) { return d.spiked; }).length;
+        var dyn = data[0].dynThresh;
+        var cap = data[0].predCap;
+        document.getElementById("sim-summary").textContent =
+          "dyn_thresh: " + dyn.toFixed(1) + " mV | pred_cap: " + cap.toFixed(1) + " mV | spikes: " + spikes;
+
+        var canvas = document.getElementById("canvas-membrane");
+        var ctx = canvas.getContext("2d");
+        var W = canvas.width, H = canvas.height;
+        ctx.clearRect(0, 0, W, H);
+        ctx.fillStyle = "#0d1420";
+        ctx.fillRect(0, 0, W, H);
+
+        var padL = 56, padR = 20, padT = 18, padB = 30;
+        var minV = -105, maxV = 55;
+        function xOf(t) { return padL + (t / (data.length - 1)) * (W - padL - padR); }
+        function yOf(v) {
+          var clamped = Math.max(minV, Math.min(maxV, v));
+          return padT + (1 - (clamped - minV) / (maxV - minV)) * (H - padT - padB);
+        }
+
+        // Grid lines
+        ctx.font = "11px monospace";
+        [-100, -70, -52, -30, 0, 40].forEach(function (mv) {
+          var y = yOf(mv);
+          ctx.strokeStyle = mv === -70 ? "#334c73" : "#1a273d";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(padL, y);
+          ctx.lineTo(W - padR, y);
+          ctx.stroke();
+          ctx.fillStyle = "#8ea3c2";
+          ctx.fillText(mv + " mV", 6, y + 4);
+        });
+
+        function plotLine(key, color, dash, width) {
+          ctx.strokeStyle = color;
+          ctx.lineWidth = width || 2;
+          ctx.setLineDash(dash || []);
+          ctx.beginPath();
+          data.forEach(function (d, i) {
+            var x = xOf(d.t), y = yOf(d[key]);
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        plotLine("dynThresh", "#f87171", [6, 4], 1.6);
+        if (predictive) plotLine("predCap", "#fbbf24", [3, 4], 1.6);
+        plotLine("vBranch", "#a78bfa", [], 1.8);
+        plotLine("vSoma", "#38bdf8", [], 2.4);
+
+        data.forEach(function (d) {
+          if (d.spiked) {
+            ctx.fillStyle = "#34d399";
+            ctx.beginPath();
+            ctx.arc(xOf(d.t), yOf(d.vSoma), 5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        });
+
+        ctx.fillStyle = "#8ea3c2";
+        ctx.fillText("Tick (ms)", W / 2 - 25, H - 8);
+      }
+
+      function drawStdp() {
+        var dopa = parseFloat(slDopa.value);
+        var trace = parseFloat(slTrace.value);
+        var weight = parseFloat(slWeight.value);
+        document.getElementById("val-dopa").textContent = dopa.toFixed(1);
+        document.getElementById("val-trace").textContent = String(trace);
+        document.getElementById("val-weight").textContent = weight.toFixed(1);
+
+        var tag = document.getElementById("stdp-mode-tag");
+        if (dopa > 0) {
+          tag.className = "tag ok";
+          tag.textContent = "Hebbian (Dopamine +" + dopa.toFixed(1) + ", Synapse remains Excitatory)";
+        } else if (dopa < 0) {
+          tag.className = "tag warn";
+          tag.textContent = "Anti-Hebbian Punishment (B7: Reverses dw sign, NEVER flips synapse sign)";
+        } else {
+          tag.className = "tag";
+          tag.textContent = "Neutral Dopamine = 0 (Plasticity Paused)";
+        }
+
+        var canvas = document.getElementById("canvas-stdp");
+        var ctx = canvas.getContext("2d");
+        var W = canvas.width, H = canvas.height;
+        ctx.clearRect(0, 0, W, H);
+        ctx.fillStyle = "#0d1420";
+        ctx.fillRect(0, 0, W, H);
+
+        var padL = 70, padR = 24, padT = 20, padB = 34;
+        var pts = [];
+        var maxAbs = 0.05;
+        for (var dt = -40; dt <= 40; dt++) {
+          var dw = S.computeStdpDelta(dt, dopa, trace, weight);
+          if (Math.abs(dw) > maxAbs) maxAbs = Math.abs(dw);
+          pts.push({ dt: dt, dw: dw });
+        }
+        maxAbs *= 1.15;
+
+        function xOf(dt) { return padL + ((dt + 40) / 80) * (W - padL - padR); }
+        function yOf(dw) { return padT + (0.5 - dw / (2 * maxAbs)) * (H - padT - padB); }
+
+        // Axes
+        ctx.strokeStyle = "#334c73";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(padL, yOf(0));
+        ctx.lineTo(W - padR, yOf(0));
+        ctx.moveTo(xOf(0), padT);
+        ctx.lineTo(xOf(0), H - padB);
+        ctx.stroke();
+
+        ctx.fillStyle = "#8ea3c2";
+        ctx.font = "11px monospace";
+        ctx.fillText("+dw = +" + maxAbs.toFixed(3), 8, padT + 10);
+        ctx.fillText("dw = 0.0", 8, yOf(0) + 4);
+        ctx.fillText("-dw = -" + maxAbs.toFixed(3), 8, H - padB);
+        ctx.fillText("Acausal dt < 0 (Post before Pre, 1-shot LTD)", padL + 10, H - 10);
+        ctx.fillText("Causal dt > 0 (Pre before Post, LTP)", xOf(0) + 14, H - 10);
+
+        pts.forEach(function (p) {
+          if (p.dt === 0) return;
+          var x = xOf(p.dt);
+          var y0 = yOf(0);
+          var y1 = yOf(p.dw);
+          ctx.fillStyle = p.dw >= 0 ? "#34d399" : "#f87171";
+          var barW = Math.max(4, (W - padL - padR) / 96);
+          ctx.fillRect(x - barW / 2, Math.min(y0, y1), barW, Math.max(1.5, Math.abs(y1 - y0)));
+        });
+      }
+
+      function drawPhase() {
+        var ps = parseInt(slPsrc.value, 10);
+        var pt = parseInt(slPtgt.value, 10);
+        document.getElementById("val-psrc").textContent = String(ps);
+        document.getElementById("val-ptgt").textContent = String(pt);
+        var res = S.phaseResonanceGain(ps, pt);
+        document.getElementById("phase-readout").textContent =
+          "diff=" + res.diff + " | Gain=" + res.gain.toFixed(3);
+
+        var cx = 135, cy = 130, r = 88;
+        var as = (ps / 256) * Math.PI * 2 - Math.PI / 2;
+        var at = (pt / 256) * Math.PI * 2 - Math.PI / 2;
+        var sx = cx + r * Math.cos(as), sy = cy + r * Math.sin(as);
+        var tx = cx + r * Math.cos(at), ty = cy + r * Math.sin(at);
+
+        var svg = document.getElementById("svg-phase");
+        svg.innerHTML =
+          '<rect width="420" height="260" fill="#0d1420" />' +
+          '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="#22324d" stroke-width="3" />' +
+          '<text x="' + cx + '" y="' + (cy - r - 10) + '" text-anchor="middle" fill="#8ea3c2" font-family="monospace" font-size="10">phase = 0</text>' +
+          '<text x="' + cx + '" y="' + (cy + r + 18) + '" text-anchor="middle" fill="#8ea3c2" font-family="monospace" font-size="10">phase = 128</text>' +
+          '<line x1="' + cx + '" y1="' + cy + '" x2="' + sx.toFixed(1) + '" y2="' + sy.toFixed(1) + '" stroke="#00aaff" stroke-width="2.5" />' +
+          '<circle cx="' + sx.toFixed(1) + '" cy="' + sy.toFixed(1) + '" r="7" fill="#00aaff" />' +
+          '<line x1="' + cx + '" y1="' + cy + '" x2="' + tx.toFixed(1) + '" y2="' + ty.toFixed(1) + '" stroke="#34d399" stroke-width="2.5" />' +
+          '<circle cx="' + tx.toFixed(1) + '" cy="' + ty.toFixed(1) + '" r="7" fill="#34d399" />' +
+          '<text x="' + cx + '" y="' + (cy + 4) + '" text-anchor="middle" fill="#e6edf7" font-family="monospace" font-size="13" font-weight="700">' + (res.gain * 100).toFixed(0) + '%</text>' +
+          '<rect x="255" y="42" width="148" height="176" rx="8" fill="#121c2c" stroke="#22324d" />' +
+          '<text x="270" y="68" fill="#00aaff" font-family="monospace" font-size="11">Src phase: ' + ps + "</text>" +
+          '<text x="270" y="90" fill="#34d399" font-family="monospace" font-size="11">Tgt phase: ' + pt + "</text>" +
+          '<text x="270" y="122" fill="#e6edf7" font-family="monospace" font-size="11">Circ diff: ' + res.diff + " / 128</text>" +
+          '<text x="270" y="148" fill="#fbbf24" font-family="monospace" font-size="12" font-weight="700">Gain: ' + res.gain.toFixed(4) + "</text>" +
+          '<text x="270" y="182" fill="#8ea3c2" font-family="sans-serif" font-size="10">In-phase neurons pass</text>' +
+          '<text x="270" y="196" fill="#8ea3c2" font-family="sans-serif" font-size="10">100% signal; anti-phase</text>' +
+          '<text x="270" y="210" fill="#8ea3c2" font-family="sans-serif" font-size="10">(diff=128) is gated to 0.</text>';
+      }
+
+      [slAtp, slEpsp, slLeak].forEach(function (el) { el.addEventListener("input", drawMembrane); });
+      [slDopa, slTrace, slWeight].forEach(function (el) { el.addEventListener("input", drawStdp); });
+      [slPsrc, slPtgt].forEach(function (el) { el.addEventListener("input", drawPhase); });
+
+      drawMembrane();
+      drawStdp();
+      drawPhase();
+    })();
+  </script>
+</body>
+</html>

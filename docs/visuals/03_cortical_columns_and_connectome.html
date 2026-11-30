@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>03. Cortical Columns &amp; Connectome</title>
+  <link rel="stylesheet" href="shared/theme.css" />
+</head>
+<body>
+  <header id="atlas-nav" class="atlas-nav"></header>
+
+  <main class="container">
+    <section class="page-header">
+      <h1>03. Cortical Columns, Z-Layers, Connectome &amp; Minicolumn WTA</h1>
+      <p>
+        Columnar architecture from <a href="../../src/engine/constants.rs"><code>src/engine/constants.rs</code></a>,
+        <a href="../../src/runner/modes.rs"><code>src/runner/modes.rs</code></a>, and
+        <a href="../../src/network/graph.rs"><code>src/network/graph.rs</code></a>.
+      </p>
+    </section>
+
+    <section class="card" style="margin-bottom: 18px;">
+      <div class="card-header">
+        <div>
+          <h2 style="margin:0;">A. Layered Cortical Columns (Z: 0..65535) &amp; Connectome Pathways</h2>
+          <div class="card-subtitle">Toggle topology mode and highlight connectivity rules across columns and dendritic compartments.</div>
+        </div>
+        <div class="pill-row" style="margin-bottom:0;" id="mode-pills">
+          <button type="button" class="pill active" data-mode="benchmark">Benchmark Mode (10 Columns)</button>
+          <button type="button" class="pill" data-mode="mnist">MNIST Mode (784 -&gt; 10x100 -&gt; Col 10)</button>
+        </div>
+      </div>
+
+      <div class="pill-row" id="rule-pills"></div>
+
+      <div class="grid grid-2">
+        <div class="svg-wrap">
+          <svg id="columns-svg" viewBox="0 0 680 430" xmlns="http://www.w3.org/2000/svg"></svg>
+        </div>
+        <div>
+          <div class="inspector-box" id="rule-inspector" style="margin-bottom:12px;"></div>
+          <table class="kv-table" id="layers-table"></table>
+        </div>
+      </div>
+    </section>
+
+    <section class="grid grid-2">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 style="margin:0;">B. Minicolumn WTA &amp; Surprise Bursting</h2>
+            <div class="card-subtitle">Same rule on CPU (AtomicU64) and CUDA (pack_wta 64-bit CAS).</div>
+          </div>
+          <div class="pill-row" style="margin-bottom:0;" id="wta-mode-pills">
+            <button type="button" class="pill active" data-wta="pred">Predictive Winner Exists</button>
+            <button type="button" class="pill" data-wta="surprise">No Predictive Winner (Surprise)</button>
+          </div>
+        </div>
+        <div class="svg-wrap">
+          <svg id="wta-svg" viewBox="0 0 600 260" xmlns="http://www.w3.org/2000/svg"></svg>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 style="margin:0;">C. CUDA 64-bit Packed WTA Register &amp; Bounds</h2>
+            <div class="card-subtitle">minicolumn_winners[MAX_WTA_SLOTS] with MAX_WTA_COLUMNS=1000 x stride 50.</div>
+          </div>
+        </div>
+        <div class="byte-track" style="grid-template-columns: repeat(64, minmax(0, 1fr)); margin-bottom:10px;">
+          <div class="byte-block field-meta" style="grid-column: span 10;">
+            <span class="fname">tick_mask</span><span class="fsize">Bits 0..9 (10b)</span>
+          </div>
+          <div class="byte-block field-geom" style="grid-column: span 22;">
+            <span class="fname">inv_id = 0x3FFFFF - id</span><span class="fsize">Bits 10..31 (22b)</span>
+          </div>
+          <div class="byte-block field-phys" style="grid-column: span 32;">
+            <span class="fname">shifted_v = __float_as_uint(v + 1000)</span><span class="fsize">Bits 32..63 (32b)</span>
+          </div>
+        </div>
+        <div class="formula-box">winner_idx = column_id * MAX_MINICOLUMNS_PER_COL (50) + minicolumn_id
+Bounds guard: if (winner_idx &lt; 0 || winner_idx &gt;= MAX_WTA_SLOTS (50000)) skip/zero;
+Tie-break: higher effective_v (with +1000 predictive bonus) wins; equal v -&gt; lower id wins.</div>
+      </div>
+    </section>
+  </main>
+
+  <script src="shared/engine-schema.js"></script>
+  <script>
+    (function () {
+      var S = window.NeuromorphicSchema;
+      S.renderNav("03_cortical_columns_and_connectome.html");
+
+      var topoMode = "benchmark";
+      var activeRule = "mini";
+      var wtaMode = "pred";
+
+      document.getElementById("mode-pills").querySelectorAll("button").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          topoMode = btn.getAttribute("data-mode");
+          document.getElementById("mode-pills").querySelectorAll("button").forEach(function (b) {
+            b.className = b === btn ? "pill active" : "pill";
+          });
+          renderColumns();
+        });
+      });
+
+      document.getElementById("wta-mode-pills").querySelectorAll("button").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          wtaMode = btn.getAttribute("data-wta");
+          document.getElementById("wta-mode-pills").querySelectorAll("button").forEach(function (b) {
+            b.className = b === btn ? "pill active" : "pill";
+          });
+          renderWta();
+        });
+      });
+
+      function renderRulePills() {
+        var wrap = document.getElementById("rule-pills");
+        wrap.innerHTML = S.CONNECTIVITY_RULES.map(function (r) {
+          var cls = r.id === activeRule ? "pill active" : "pill";
+          return '<button type="button" class="' + cls + '" data-rule="' + r.id + '">' +
+            '<span class="swatch" style="background:' + r.color + '"></span>' + r.label + " (" + r.prob + ")</button>";
+        }).join("");
+        wrap.querySelectorAll("button").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            activeRule = btn.getAttribute("data-rule");
+            renderRulePills();
+            renderColumns();
+          });
+        });
+      }
+
+      function renderColumns() {
+        var ruleObj = S.CONNECTIVITY_RULES.filter(function (r) { return r.id === activeRule; })[0];
+        document.getElementById("rule-inspector").innerHTML =
+          '<div style="display:flex; justify-content:space-between; align-items:center;">' +
+            '<strong style="color:' + ruleObj.color + '; font-size:15px;">' + ruleObj.label + "</strong>" +
+            '<span class="tag">' + ruleObj.targetBranch + "</span>" +
+          "</div>" +
+          '<p style="margin:8px 0 0;">' + ruleObj.desc + "</p>";
+
+        var layersY = [46, 114, 182, 250, 318]; // L1, L2/3, L4, L5, L6
+        var layerLabels = ["L1 (Comm)", "L2/3 (Obj)", "L4 (Sens)", "L5 (Out)", "L6 (Loc)"];
+        var bands = layersY.map(function (y, i) {
+          var l = S.CORTICAL_LAYERS[i];
+          return '<rect x="18" y="' + y + '" width="644" height="58" rx="6" fill="#121c2c" stroke="#22324d" />' +
+            '<text x="28" y="' + (y + 24) + '" fill="' + l.color + '" font-family="monospace" font-size="11" font-weight="700">' + layerLabels[i] + "</text>" +
+            '<text x="28" y="' + (y + 42) + '" fill="#8ea3c2" font-family="monospace" font-size="9.5">Z: ' + l.zMin + ".." + l.zMax + "</text>";
+        }).join("");
+
+        // Column boxes
+        var col0 = '<rect x="135" y="34" width="175" height="354" rx="8" fill="none" stroke="#334c73" stroke-dasharray="4,3" />' +
+          '<text x="222" y="24" text-anchor="middle" fill="#e6edf7" font-family="monospace" font-size="11">Column 0 (Processing)</text>';
+        var col1 = '<rect x="345" y="34" width="175" height="354" rx="8" fill="none" stroke="#334c73" stroke-dasharray="4,3" />' +
+          '<text x="432" y="24" text-anchor="middle" fill="#e6edf7" font-family="monospace" font-size="11">Column 1 (Processing)</text>';
+        var colOut = topoMode === "mnist"
+          ? '<rect x="545" y="34" width="110" height="354" rx="8" fill="rgba(248,113,113,0.06)" stroke="#ff4444" stroke-width="1.5" />' +
+            '<text x="600" y="24" text-anchor="middle" fill="#ff4444" font-family="monospace" font-size="11">Col 10 (0..9)</text>' +
+            '<rect x="556" y="258" width="88" height="42" rx="6" fill="#0d1420" stroke="#ff4444" />' +
+            '<text x="600" y="276" text-anchor="middle" fill="#fff" font-family="monospace" font-size="10">10 Outputs</text>' +
+            '<text x="600" y="291" text-anchor="middle" fill="#8ea3c2" font-family="monospace" font-size="9">thr = -52 mV</text>'
+          : '<rect x="545" y="34" width="110" height="354" rx="8" fill="none" stroke="#334c73" stroke-dasharray="4,3" />' +
+            '<text x="600" y="24" text-anchor="middle" fill="#8ea3c2" font-family="monospace" font-size="11">Cols 2..9</text>';
+
+        var arrowHtml = "";
+        var arrows = {
+          mini: '<path d="M 190 212 L 190 144 M 190 144 L 190 278" stroke="#00aaff" stroke-width="3" marker-end="url(#cArr)" />' +
+                '<text x="238" y="176" fill="#00aaff" font-family="monospace" font-size="10">p=0.90 -&gt; b[0..3]</text>',
+          vert: '<path d="M 220 210 L 220 148 M 220 280 L 220 342" stroke="#34d399" stroke-width="2.6" marker-end="url(#cArr)" />' +
+                '<text x="255" y="242" fill="#34d399" font-family="monospace" font-size="10">p=0.80 (|dL| in 1..2)</text>',
+          sparse: '<path d="M 170 76 C 145 140 145 280 170 345" fill="none" stroke="#94a3b8" stroke-width="2" stroke-dasharray="5,3" marker-end="url(#cArr)" />' +
+                  '<text x="200" y="102" fill="#94a3b8" font-family="monospace" font-size="10">p=0.10 -&gt; b[0..3]</text>',
+          horiz: '<path d="M 265 142 Q 328 110 385 142" fill="none" stroke="#a78bfa" stroke-width="3" marker-end="url(#cArr)" />' +
+                 '<text x="328" y="114" text-anchor="middle" fill="#a78bfa" font-family="monospace" font-size="10">L2/3 Voting p=0.05 -&gt; Distal 4..11</text>',
+          long: '<path d="M 265 346 Q 350 250 465 144" fill="none" stroke="#fbbf24" stroke-width="2.4" stroke-dasharray="5,3" marker-end="url(#cArr)" />' +
+                '<text x="392" y="242" fill="#fbbf24" font-family="monospace" font-size="10">Long-range p=0.01 -&gt; Distal 4..11</text>',
+          ban: '<line x1="255" y1="336" x2="255" y2="288" stroke="#f87171" stroke-width="3" stroke-dasharray="3,3" />' +
+               '<text x="266" y="312" fill="#f87171" font-family="monospace" font-size="11" font-weight="700">X BANNED: L6 -&gt; L5 direct (p=0.0)</text>',
+          gaba: '<path d="M 210 76 L 210 132 M 415 76 L 415 270" stroke="#ffaa00" stroke-width="2.6" marker-end="url(#cArr)" />' +
+                '<text x="325" y="96" fill="#ffaa00" font-family="monospace" font-size="10">GABA_A (bit 4) on b[0..3] shunts soma</text>'
+        };
+        arrowHtml = arrows[activeRule] || "";
+
+        var mnistFeed = topoMode === "mnist"
+          ? '<path d="M 108 212 L 152 212" stroke="#ff0044" stroke-width="2.2" marker-end="url(#cArr)" />' +
+            '<text x="74" y="410" fill="#ff0044" font-family="monospace" font-size="10">784 Pixels -&gt; Prox b[0..3] | 1000 Proc -&gt; 250 syn/output (b[0..3])</text>' +
+            '<path d="M 480 144 L 554 274" stroke="#38bdf8" stroke-width="2" stroke-dasharray="4,2" marker-end="url(#cArr)" />'
+          : '<text x="140" y="410" fill="#8ea3c2" font-family="monospace" font-size="10">10 Cortical Columns x 1000 neurons (Benchmark proportions)</text>';
+
+        document.getElementById("columns-svg").innerHTML =
+          '<defs><marker id="cArr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">' +
+            '<path d="M 0 1 L 10 5 L 0 9 z" fill="#e6edf7" /></marker></defs>' +
+          '<rect width="680" height="430" fill="#0d1420" />' +
+          bands + col0 + col1 + colOut + arrowHtml + mnistFeed;
+
+        document.getElementById("layers-table").innerHTML =
+          "<tr><th>Layer</th><th>Z Range</th><th>Benchmark Share</th><th>MNIST Share</th></tr>" +
+          S.CORTICAL_LAYERS.map(function (l) {
+            var share = topoMode === "mnist" ? l.mnistShare : l.benchmarkShare;
+            return '<tr><td style="color:' + l.color + '; font-weight:600;">' + l.name + "</td>" +
+              '<td class="mono">' + l.zMin + ".." + l.zMax + "</td>" +
+              "<td>" + l.benchmarkShare + "</td><td>" + l.mnistShare + "</td></tr>";
+          }).join("");
+      }
+
+      function renderWta() {
+        var svg = document.getElementById("wta-svg");
+        var isPred = wtaMode === "pred";
+        var cells = [
+          { id: 10, label: "N10 (Pred)", v: -50, pred: true },
+          { id: 11, label: "N11", v: -49, pred: false },
+          { id: 12, label: "N12", v: -51, pred: false },
+          { id: 13, label: "N13", v: -48, pred: false }
+        ];
+        if (!isPred) {
+          cells[0].pred = false;
+          cells[0].label = "N10 (Unpred)";
+        }
+
+        var cards = cells.map(function (c, i) {
+          var x = 28 + i * 140;
+          var winner = isPred ? i === 0 : i === 3;
+          var inhibited = isPred && i !== 0;
+          var border = winner ? "#34d399" : (inhibited ? "#f87171" : "#38bdf8");
+          var stateText = winner ? "FIRES (Winner)" : (inhibited ? "INHIBITED (-80 mV, 5 ms)" : "BURSTS (+40 mV)");
+          return '<rect x="' + x + '" y="40" width="122" height="140" rx="8" fill="#121c2c" stroke="' + border + '" stroke-width="2" />' +
+            '<text x="' + (x + 61) + '" y="64" text-anchor="middle" fill="#fff" font-family="monospace" font-size="11" font-weight="700">' + c.label + "</text>" +
+            '<text x="' + (x + 61) + '" y="86" text-anchor="middle" fill="#cbd5e1" font-family="monospace" font-size="10">V = ' + c.v + " mV</text>" +
+            '<text x="' + (x + 61) + '" y="106" text-anchor="middle" fill="' + (c.pred ? "#fbbf24" : "#8ea3c2") + '" font-family="monospace" font-size="10">eff = ' + (c.pred ? c.v + 1000 : c.v) + "</text>" +
+            '<rect x="' + (x + 8) + '" y="124" width="106" height="42" rx="5" fill="#0d1420" stroke="' + border + '" />' +
+            '<text x="' + (x + 61) + '" y="149" text-anchor="middle" fill="' + border + '" font-family="monospace" font-size="9.5" font-weight="700">' + stateText + "</text>";
+        }).join("");
+
+        var caption = isPred
+          ? "winner_was_predictive == true: N10 wins (+1000 bonus); non-winners enter FLAG_IS_INHIBITED."
+          : "winner_was_predictive == false: Lateral inhibition OMITTED so unpredicted input triggers surprise bursting.";
+
+        svg.innerHTML =
+          '<rect width="600" height="260" fill="#0d1420" />' +
+          '<text x="28" y="24" fill="#8ea3c2" font-family="monospace" font-size="11">MINICOLUMN CONTENDERS (current_voltage &gt; compute_dynamic_threshold)</text>' +
+          cards +
+          '<text x="300" y="218" text-anchor="middle" fill="#e6edf7" font-family="sans-serif" font-size="12">' + caption + "</text>" +
+          '<text x="300" y="240" text-anchor="middle" fill="#8ea3c2" font-family="monospace" font-size="10">Matches both CPU AtomicU64 CAS and CUDA wta_apply_and_spike_kernel</text>';
+      }
+
+      renderRulePills();
+      renderColumns();
+      renderWta();
+    })();
+  </script>
+</body>
+</html>

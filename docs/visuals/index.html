@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Neuromorphic Engine Architecture Atlas</title>
+  <link rel="stylesheet" href="shared/theme.css" />
+</head>
+<body>
+  <header id="atlas-nav" class="atlas-nav"></header>
+
+  <main class="container">
+    <section class="page-header">
+      <h1>Neuromorphic Engine Visual Architecture Atlas</h1>
+      <p>
+        Self-contained, offline interactive reference covering the Phase 1 biological core
+        (<code>cuda/base_neuron.h</code>, <code>cuda/base_neuron.cu</code>, <code>src/engine/ffi.rs</code>,
+        <code>src/network/graph.rs</code>, <code>src/runner/modes.rs</code>, <code>src/monitor/streamer.rs</code>).
+        All constants and schemas live in <a href="shared/engine-schema.js"><code>shared/engine-schema.js</code></a>
+        for direct reuse in external observability tools.
+      </p>
+    </section>
+
+    <section class="invariant-strip" id="invariants"></section>
+
+    <section class="grid grid-2" style="margin-bottom: 20px;">
+      <a class="card" href="01_neuron_types_and_memory.html" style="display:block; color:inherit; text-decoration:none;">
+        <div class="card-header">
+          <h2 style="margin:0;">01. Neuron Types &amp; 256B Memory Map</h2>
+          <span class="tag ok">FFI Parity</span>
+        </div>
+        <p style="color:var(--muted); margin:0 0 10px;">
+          Explore all 7 <code>NeuronType</code> specializations, clickable 16-compartment dendritic topology
+          (Proximal 0..3, Distal 4..11, Apical 12..15), the 4 cache-line layout of <code>BaseNeuron</code> (256 B),
+          <code>Compartment</code> (8 B), and <code>Synapse</code> (28 B + flags bitfield).
+        </p>
+        <div class="pill-row" id="hub-types" style="margin-bottom:0;"></div>
+      </a>
+
+      <a class="card" href="02_signal_dynamics_and_stdp.html" style="display:block; color:inherit; text-decoration:none;">
+        <div class="card-header">
+          <h2 style="margin:0;">02. Signal Dynamics, STDP &amp; Metabolism</h2>
+          <span class="tag ok">Interactive Sim</span>
+        </div>
+        <p style="color:var(--muted); margin:0 0 10px;">
+          Live Canvas membrane + NMDA oscilloscope with ATP-hunger threshold gating, causal/acausal STDP &amp;
+          anti-Hebbian dopamine curves, 256-tick circular phase resonance dial, and metabolic hysteresis FSM.
+        </p>
+        <div class="formula-box" style="margin-top:8px;">dyn_thresh = activation_threshold + 25.0 * (1 - clamp(ATP / max_atp, 0.01, 1))</div>
+      </a>
+
+      <a class="card" href="03_cortical_columns_and_connectome.html" style="display:block; color:inherit; text-decoration:none;">
+        <div class="card-header">
+          <h2 style="margin:0;">03. Cortical Columns &amp; Connectome</h2>
+          <span class="tag ok">Topology</span>
+        </div>
+        <p style="color:var(--muted); margin:0 0 10px;">
+          Interactive Z-layered cross-section (L1..L6 across 0..65535), Benchmark vs MNIST wiring modes
+          (Col 10 classifier isolation), connectivity probabilities, L6->L5 ban, and WTA Surprise Bursting.
+        </p>
+        <div class="formula-box" style="margin-top:8px;">P(L) ~ 1 / (1 + (dist / 1000)^1.5) | Col[0..9] Proc + Col[10] Output</div>
+      </a>
+
+      <a class="card" href="04_tick_pipeline_and_observability.html" style="display:block; color:inherit; text-decoration:none;">
+        <div class="card-header">
+          <h2 style="margin:0;">04. 1 ms Tick Pipeline &amp; WebSocket Contract</h2>
+          <span class="tag ok">Observability</span>
+        </div>
+        <p style="color:var(--muted); margin:0 0 10px;">
+          Switch between macOS CPU Rayon+C++ batches and CUDA GPU kernel flow, inspect Astrocyte/Microglia/Neurogenesis
+          background services, and inspect live JSON schemas on <code>ws://127.0.0.1:3030/stream</code>.
+        </p>
+        <div class="formula-box" style="margin-top:8px;">Prepare -> Minicolumn WTA -> Spike/Leak -> Synapse/STDP -> Macro Glia</div>
+      </a>
+
+      <a class="card" href="05_single_column_explorer.html" style="display:block; color:inherit; text-decoration:none; grid-column: 1 / -1;">
+        <div class="card-header">
+          <h2 style="margin:0;">05. Single Cortical Column Explorer (100 Neurons &amp; Synapse Map)</h2>
+          <span class="tag ok">Interactive Column</span>
+        </div>
+        <p style="color:var(--muted); margin:0 0 10px;">
+          Click any of the 100 neurons across L1..L6 and Minicolumns 0..4 to inspect its biological morphology, biophysical
+          properties, 16-compartment branch occupancy, and filtered incoming/outgoing synaptic connections.
+        </p>
+        <div class="formula-box" style="margin-top:8px;">100 Neurons (Benchmark / MNIST) | Interactive Connectome | Clickable Peers &amp; b[0..15]</div>
+      </a>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <h2 style="margin:0;">Reusing These Schemas in Observability Tools</h2>
+        <span class="tag">Zero CDN / file:// Ready</span>
+      </div>
+      <div class="grid grid-2">
+        <div class="inspector-box">
+          <h3>Browser / Static UI Embed</h3>
+          <pre class="json-view">&lt;link rel="stylesheet" href="docs/visuals/shared/theme.css" /&gt;
+&lt;script src="docs/visuals/shared/engine-schema.js"&gt;&lt;/script&gt;
+&lt;script&gt;
+  const { CONSTANTS, NEURON_TYPES, OBSERVABILITY_WS } = window.NeuromorphicSchema;
+&lt;/script&gt;</pre>
+        </div>
+        <div class="inspector-box">
+          <h3>Node / Tooling Import</h3>
+          <pre class="json-view">const schema = require("./docs/visuals/shared/engine-schema.js");
+const thresh = schema.computeDynamicThreshold(-52.0, 20.0, 100.0); // -32.0 mV
+const res = schema.phaseResonanceGain(12, 240); // diff=28, gain=0.78125</pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="shared/engine-schema.js"></script>
+  <script>
+    (function () {
+      var S = window.NeuromorphicSchema;
+      S.renderNav("index.html");
+
+      var invariants = [
+        { k: "BaseNeuron", v: "256 B (align 64)" },
+        { k: "Compartment", v: "8 B x 16 = 128 B" },
+        { k: "Synapse", v: "28 B (Dale >= 0)" },
+        { k: "Cell Types", v: S.NEURON_TYPES.length + " Specialized" },
+        { k: "Resting / Peak", v: "-70 mV -> +40 mV" },
+        { k: "ATP Cost / Rec", v: "25.0 / 1.5 per ms" },
+        { k: "STDP Window", v: "tau = 20 ms" }
+      ];
+      document.getElementById("invariants").innerHTML = invariants.map(function (it) {
+        return '<div class="invariant-box"><div class="k">' + it.k + '</div><div class="v">' + it.v + "</div></div>";
+      }).join("");
+
+      document.getElementById("hub-types").innerHTML = S.NEURON_TYPES.map(function (nt) {
+        return '<span class="tag"><span class="swatch" style="background:' + nt.color + '; margin-right:5px;"></span>' + nt.name + "</span>";
+      }).join("");
+    })();
+  </script>
+</body>
+</html>

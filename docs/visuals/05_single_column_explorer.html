@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>05. Single Column (100 Neurons) Connectome Explorer</title>
+  <link rel="stylesheet" href="shared/theme.css" />
+  <style>
+    .explorer-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+      gap: 16px;
+      align-items: start;
+    }
+    @media (max-width: 1100px) {
+      .explorer-grid { grid-template-columns: 1fr; }
+    }
+    .branch-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+    .branch-cell {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-family: var(--mono);
+      font-size: 11px;
+      cursor: pointer;
+      transition: border-color 0.12s ease, background 0.12s ease;
+    }
+    .branch-cell:hover { border-color: var(--border-bright); }
+    .branch-cell.active-mask { border-color: rgba(56, 189, 248, 0.45); }
+    .branch-cell.selected { border-color: #ffffff; background: var(--accent-soft); }
+    .branch-cell .b-head { display: flex; justify-content: space-between; font-weight: 700; }
+    .branch-cell .b-sub { color: var(--muted); font-size: 10px; margin-top: 2px; }
+    .syn-scroll {
+      max-height: 290px;
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--surface);
+    }
+    .peer-btn {
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--accent);
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .peer-btn:hover { border-color: #ffffff; }
+    .num-input {
+      width: 68px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 12.5px;
+      padding: 5px 8px;
+      border-radius: 6px;
+    }
+  </style>
+</head>
+<body>
+  <header id="atlas-nav" class="atlas-nav"></header>
+
+  <main class="container">
+    <section class="page-header">
+      <h1>05. Single Cortical Column Explorer (100 Neurons &amp; Full Connectome)</h1>
+      <p>
+        Deterministic 100-neuron cortical column generated with the exact topology, layer Z-bounds, minicolumn vertical
+        stitches (<code>p = 0.90</code>), <code>L6 -&gt; L5</code> ban, Dale's Law flags, and 16-compartment dendritic masks from
+        <a href="../../src/runner/modes.rs"><code>src/runner/modes.rs</code></a> and
+        <a href="../../src/network/graph.rs"><code>src/network/graph.rs</code></a>.
+      </p>
+    </section>
+
+    <section class="invariant-strip" id="col-kpis"></section>
+
+    <section class="card" style="margin-bottom: 16px;">
+      <div class="card-header" style="margin-bottom: 10px;">
+        <div class="pill-row" style="margin-bottom:0;" id="col-mode-pills">
+          <button type="button" class="pill active" data-mode="benchmark">Benchmark Column (100N)</button>
+          <button type="button" class="pill" data-mode="mnist">MNIST Column (100N)</button>
+        </div>
+
+        <div class="pill-row" style="margin-bottom:0; align-items:center;">
+          <span style="font-size:12px; color:var(--muted);">Neuron ID:</span>
+          <input id="inp-neuron-id" class="num-input" type="number" min="0" max="99" value="75" />
+          <button type="button" class="pill" id="btn-prev">Prev</button>
+          <button type="button" class="pill" id="btn-next">Next</button>
+          <button type="button" class="pill" id="btn-inhib">Pick Interneuron</button>
+          <button type="button" class="pill" id="btn-rand">Random</button>
+        </div>
+      </div>
+
+      <div class="pill-row" style="margin-bottom:0;" id="edge-filters">
+        <button type="button" class="pill active" data-filter="inc"><span class="swatch" style="background:#34d399"></span>Incoming</button>
+        <button type="button" class="pill active" data-filter="out"><span class="swatch" style="background:#a78bfa"></span>Outgoing</button>
+        <button type="button" class="pill active" data-filter="exc">Excitatory</button>
+        <button type="button" class="pill active" data-filter="inh"><span class="swatch" style="background:#ffaa00"></span>Inhibitory (GABA_A)</button>
+        <button type="button" class="pill" data-filter="myel">Myelinated Only (delay=0)</button>
+      </div>
+    </section>
+
+    <section class="explorer-grid">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 style="margin:0;">Column Connectome Map (Minicolumns 0..4 x Layers L1..L6)</h2>
+            <div class="card-subtitle">Click any of the 100 neurons to inspect its properties, branches, and synaptic graph.</div>
+          </div>
+          <span class="tag" id="edge-count-tag">-</span>
+        </div>
+        <div class="svg-wrap">
+          <svg id="col-svg" viewBox="0 0 700 660" xmlns="http://www.w3.org/2000/svg"></svg>
+        </div>
+      </div>
+
+      <div class="grid" style="gap: 14px;">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 style="margin:0;" id="passport-title">Neuron #75</h2>
+              <div class="card-subtitle" id="passport-sub">-</div>
+            </div>
+            <span class="tag" id="passport-deg">-</span>
+          </div>
+
+          <div class="grid grid-2" style="gap: 10px; align-items: start;">
+            <div class="svg-wrap" id="passport-morph"></div>
+            <table class="kv-table" id="passport-props"></table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 style="margin:0;">16 Dendritic Branches (<code>branches[0..15]</code>)</h2>
+              <div class="card-subtitle">Click a branch to filter incoming synapses; intra-column links target Proximal 0..3.</div>
+            </div>
+            <button type="button" class="pill" id="btn-all-branches" style="padding:3px 8px; font-size:11px;">All Branches</button>
+          </div>
+          <div class="branch-grid" id="branch-grid"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 style="margin:0;">Synapse Connection Map</h2>
+              <div class="card-subtitle" id="syn-table-sub">Click any peer neuron ID to jump to it.</div>
+            </div>
+          </div>
+          <div class="syn-scroll">
+            <table class="kv-table" id="syn-table"></table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="shared/engine-schema.js"></script>
+  <script>
+    (function () {
+      var S = window.NeuromorphicSchema;
+      S.renderNav("05_single_column_explorer.html");
+
+      var colMode = "benchmark";
+      var column = S.generateSingleColumn(colMode, 42);
+      var selectedId = 75;
+      var selectedBranch = null; // null = all branches
+      var filters = { inc: true, out: true, exc: true, inh: true, myel: false };
+
+      function computeLayoutPositions(col) {
+        // Compute deterministic SVG (x, y) within each minicolumn lane (0..4) & Z-layer band
+        var bandY = {
+          1: [36, 98],
+          2: [120, 260],
+          4: [282, 392],
+          5: [414, 514],
+          6: [536, 636]
+        };
+        var coords = {};
+        // Group neurons by (minicolumn_id, layer_id) for clean non-overlapping rows
+        var buckets = {};
+        col.neurons.forEach(function (n) {
+          var key = n.minicolumn_id + "_" + n.layer_id;
+          if (!buckets[key]) buckets[key] = [];
+          buckets[key].push(n);
+        });
+        Object.keys(buckets).forEach(function (key) {
+          var list = buckets[key];
+          list.sort(function (a, b) { return b.z - a.z; });
+          var mc = list[0].minicolumn_id;
+          var layer = list[0].layer_id;
+          var laneX0 = 96 + mc * 118;
+          var yr = bandY[layer];
+          var cols = 3;
+          var rows = Math.ceil(list.length / cols);
+          list.forEach(function (n, idx) {
+            var c = idx % cols;
+            var r = Math.floor(idx / cols);
+            var px = laneX0 + 18 + c * 36;
+            var py = yr[0] + 14 + (rows > 1 ? (r / (rows - 1)) * (yr[1] - yr[0] - 28) : (yr[1] - yr[0] - 28) / 2);
+            coords[n.id] = { x: px, y: py };
+          });
+        });
+        return coords;
+      }
+
+      var posMap = computeLayoutPositions(column);
+
+      function getNeuronEdges(nid) {
+        return column.synapses.filter(function (s) {
+          var isInc = s.target_id === nid;
+          var isOut = s.source_id === nid;
+          if (!isInc && !isOut) return false;
+          if (isInc && !filters.inc && !(isOut && filters.out)) return false;
+          if (isOut && !filters.out && !(isInc && filters.inc)) return false;
+          if (s.is_inhibitory && !filters.inh) return false;
+          if (!s.is_inhibitory && !filters.exc) return false;
+          if (filters.myel && !s.is_myelinated) return false;
+          if (selectedBranch !== null && s.branch_id !== selectedBranch) return false;
+          return true;
+        });
+      }
+
+      function selectNeuron(id) {
+        selectedId = Math.max(0, Math.min(column.neurons.length - 1, id | 0));
+        document.getElementById("inp-neuron-id").value = String(selectedId);
+        renderAll();
+      }
+
+      function renderKpis() {
+        var excCount = column.synapses.filter(function (s) { return !s.is_inhibitory; }).length;
+        var inhCount = column.synapses.length - excCount;
+        var l6ToL5 = column.synapses.filter(function (s) {
+          return column.neurons[s.source_id].layer_id === 6 && column.neurons[s.target_id].layer_id === 5;
+        }).length;
+        var myelCount = column.synapses.filter(function (s) { return s.is_myelinated; }).length;
+
+        var items = [
+          { k: "Column Neurons", v: String(column.neurons.length) },
+          { k: "Minicolumns", v: "5 (20 N/mc)" },
+          { k: "Total Synapses", v: String(column.synapses.length) },
+          { k: "Exc / Inhib", v: excCount + " / " + inhCount },
+          { k: "Myelinated (0ms)", v: String(myelCount) },
+          { k: "L6 -> L5 Direct", v: l6ToL5 + " (Banned)" }
+        ];
+        document.getElementById("col-kpis").innerHTML = items.map(function (it) {
+          return '<div class="invariant-box"><div class="k">' + it.k + '</div><div class="v">' + it.v + "</div></div>";
+        }).join("");
+      }
+
+      function renderColumnSvg() {
+        var edges = getNeuronEdges(selectedId);
+        var connectedPeers = {};
+        connectedPeers[selectedId] = true;
+        edges.forEach(function (s) {
+          connectedPeers[s.source_id] = true;
+          connectedPeers[s.target_id] = true;
+        });
+
+        document.getElementById("edge-count-tag").textContent = edges.length + " visible links";
+
+        var bands = [
+          { lid: 1, label: "L1", sub: "Interneuron", y: 28, h: 78, color: "#ffaa00" },
+          { lid: 2, label: "L2/3", sub: "Pyramidal", y: 112, h: 156, color: "#00aaff" },
+          { lid: 4, label: "L4", sub: colMode === "benchmark" ? "Photoreceptor" : "Empty in Col", y: 274, h: 126, color: "#ff0044" },
+          { lid: 5, label: "L5", sub: "Purkinje", y: 406, h: 116, color: "#ff4444" },
+          { lid: 6, label: "L6", sub: "Pyramidal", y: 528, h: 116, color: "#38bdf8" }
+        ];
+
+        var bgHtml = bands.map(function (b) {
+          return '<rect x="12" y="' + b.y + '" width="676" height="' + b.h + '" rx="6" fill="#121c2c" stroke="#22324d" />' +
+            '<text x="20" y="' + (b.y + 20) + '" fill="' + b.color + '" font-family="monospace" font-size="11" font-weight="700">' + b.label + "</text>" +
+            '<text x="20" y="' + (b.y + 35) + '" fill="#8ea3c2" font-family="monospace" font-size="9.5">' + b.sub + "</text>";
+        }).join("");
+
+        var mcHtml = "";
+        for (var mc = 0; mc < 5; mc++) {
+          var lx = 94 + mc * 118;
+          mcHtml += '<rect x="' + lx + '" y="22" width="110" height="626" rx="6" fill="none" stroke="#22324d" stroke-dasharray="3,3" />' +
+            '<text x="' + (lx + 55) + '" y="15" text-anchor="middle" fill="#8ea3c2" font-family="monospace" font-size="10">MiniCol ' + mc + "</text>";
+        }
+
+        // Synapse curves
+        var edgesHtml = edges.map(function (s, idx) {
+          var p1 = posMap[s.source_id];
+          var p2 = posMap[s.target_id];
+          var isInc = s.target_id === selectedId;
+          var color = isInc ? (s.is_inhibitory ? "#ffaa00" : "#34d399") : "#a78bfa";
+          var mx = (p1.x + p2.x) / 2 + ((idx % 2 === 0 ? 1 : -1) * 18);
+          var my = (p1.y + p2.y) / 2;
+          var sw = Math.max(1.0, Math.min(3.2, s.weight / 2.5));
+          var dash = s.is_inhibitory ? ' stroke-dasharray="4,3"' : "";
+          var marker = isInc ? (s.is_inhibitory ? "url(#eArrInh)" : "url(#eArrInc)") : "url(#eArrOut)";
+          return '<path d="M ' + p1.x.toFixed(1) + " " + p1.y.toFixed(1) + " Q " + mx.toFixed(1) + " " + my.toFixed(1) + " " + p2.x.toFixed(1) + " " + p2.y.toFixed(1) + '" ' +
+            'fill="none" stroke="' + color + '" stroke-opacity="0.72" stroke-width="' + sw.toFixed(2) + '"' + dash + ' marker-end="' + marker + '" />';
+        }).join("");
+
+        // Neuron nodes
+        var nodesHtml = column.neurons.map(function (n) {
+          var p = posMap[n.id];
+          var isSel = n.id === selectedId;
+          var isConn = !!connectedPeers[n.id];
+          var opacity = isSel || isConn ? 1.0 : 0.34;
+          var r = isSel ? 9 : (isConn ? 6.5 : 5);
+          var ring = isSel ? '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="13" fill="none" stroke="#ffffff" stroke-width="2" />' : "";
+          return '<g class="col-node" data-nid="' + n.id + '" style="cursor:pointer; opacity:' + opacity + ';">' +
+            ring +
+            '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + r + '" fill="' + n.color + '" stroke="#070b12" stroke-width="1.2" />' +
+            '<text x="' + p.x.toFixed(1) + '" y="' + (p.y + (isSel ? -15 : 13)).toFixed(1) + '" text-anchor="middle" fill="#cbd5e1" font-family="monospace" font-size="8.5">' +
+            (isSel || isConn ? n.id : "") + "</text></g>";
+        }).join("");
+
+        var svg = document.getElementById("col-svg");
+        svg.innerHTML =
+          '<defs>' +
+            '<marker id="eArrInc" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/></marker>' +
+            '<marker id="eArrInh" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="#ffaa00"/></marker>' +
+            '<marker id="eArrOut" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="#a78bfa"/></marker>' +
+          "</defs>" +
+          '<rect width="700" height="660" fill="#0d1420" />' +
+          bgHtml + mcHtml + edgesHtml + nodesHtml;
+
+        svg.querySelectorAll(".col-node").forEach(function (g) {
+          g.addEventListener("click", function () {
+            selectNeuron(parseInt(g.getAttribute("data-nid"), 10));
+          });
+        });
+      }
+
+      function renderPassport() {
+        var n = column.neurons[selectedId];
+        document.getElementById("passport-title").innerHTML =
+          '<span class="swatch" style="background:' + n.color + '; margin-right:6px;"></span>Neuron #' + n.id + " (" + n.typeName + ")";
+        document.getElementById("passport-sub").textContent =
+          "Layer L" + n.layer_id + " | Minicolumn " + n.minicolumn_id + " | Coords (" + n.x + ", " + n.y + ", " + n.z + ")";
+        document.getElementById("passport-deg").textContent =
+          "In: " + n.incomingCount + " | Out: " + n.outgoingCount;
+
+        document.getElementById("passport-morph").innerHTML = S.renderBiologicalNeuronSvg(n.type_);
+
+        var maskHex = "0x" + ("0000" + (n.active_branches_mask >>> 0).toString(16).toUpperCase()).slice(-4);
+        document.getElementById("passport-props").innerHTML =
+          "<tr><th>Resting V</th><td class=\"mono\">" + n.resting_voltage.toFixed(2) + " mV</td></tr>" +
+          "<tr><th>Base Thresh</th><td class=\"mono\">" + n.activation_threshold.toFixed(2) + " mV</td></tr>" +
+          "<tr><th>Dyn Thresh</th><td class=\"mono\">" + n.dynamic_threshold.toFixed(2) + " mV</td></tr>" +
+          "<tr><th>ATP / Max</th><td class=\"mono\">" + n.energy_atp.toFixed(1) + " / " + n.max_atp.toFixed(1) + "</td></tr>" +
+          "<tr><th>Leak Coeff</th><td class=\"mono\">" + n.leak_coeff.toFixed(3) + "</td></tr>" +
+          "<tr><th>Vesicles</th><td class=\"mono\">" + n.vesicles_pool.toFixed(1) + "</td></tr>" +
+          "<tr><th>Axon Delay</th><td class=\"mono\">" + n.axonal_delay + " tick(s)</td></tr>" +
+          "<tr><th>Int. Phase</th><td class=\"mono\">" + n.internal_phase + " / 255</td></tr>" +
+          "<tr><th>Branch Mask</th><td class=\"mono\">" + maskHex + "</td></tr>";
+      }
+
+      function renderBranches() {
+        var n = column.neurons[selectedId];
+        var bTypeNames = ["Empty", "Basal", "Trunk", "Tuft"];
+        var grid = document.getElementById("branch-grid");
+        grid.innerHTML = n.branches.map(function (b) {
+          var isActive = (n.active_branches_mask & (1 << b.idx)) !== 0;
+          var isSel = selectedBranch === b.idx;
+          var cls = "branch-cell" + (isActive ? " active-mask" : "") + (isSel ? " selected" : "");
+          return '<div class="' + cls + '" data-br="' + b.idx + '">' +
+            '<div class="b-head"><span>b[' + b.idx + "]</span><span>" + b.incomingCount + " in</span></div>" +
+            '<div class="b-sub">' + b.role + " (" + bTypeNames[b.branch_type] + ")</div></div>";
+        }).join("");
+        grid.querySelectorAll(".branch-cell").forEach(function (el) {
+          el.addEventListener("click", function () {
+            var idx = parseInt(el.getAttribute("data-br"), 10);
+            selectedBranch = selectedBranch === idx ? null : idx;
+            renderAll();
+          });
+        });
+      }
+
+      function renderSynapseTable() {
+        var edges = getNeuronEdges(selectedId);
+        document.getElementById("syn-table-sub").textContent =
+          edges.length + " matching synapses" + (selectedBranch !== null ? " on b[" + selectedBranch + "]" : "") +
+          " — click any peer ID to inspect it.";
+
+        var rows = edges.map(function (s) {
+          var isInc = s.target_id === selectedId;
+          var peerId = isInc ? s.source_id : s.target_id;
+          var peer = column.neurons[peerId];
+          var dirTag = isInc ? '<span class="tag ok">IN</span>' : '<span class="tag" style="color:#a78bfa; border-color:rgba(167,139,250,0.45);">OUT</span>';
+          var signTag = s.is_inhibitory ? '<span class="tag warn">GABA_A (-)</span>' : '<span class="tag">Excit (+)</span>';
+          var flagsHex = "0x" + ("00" + s.flags.toString(16).toUpperCase()).slice(-2);
+          return "<tr>" +
+            '<td><button type="button" class="peer-btn" data-peer="' + peerId + '">#' + peerId + " " + peer.typeName.slice(0, 4) + " L" + peer.layer_id + "</button></td>" +
+            "<td>" + dirTag + "</td>" +
+            '<td class="mono">b[' + s.branch_id + "]</td>" +
+            '<td class="mono">' + s.weight.toFixed(2) + "</td>" +
+            "<td>" + signTag + "</td>" +
+            '<td class="mono">' + (s.is_myelinated ? "0ms (Myel)" : s.delay + "ms") + "</td>" +
+            '<td class="mono">' + flagsHex + "</td>" +
+          "</tr>";
+        }).join("");
+
+        var tbl = document.getElementById("syn-table");
+        tbl.innerHTML =
+          "<tr><th>Peer</th><th>Dir</th><th>Branch</th><th>Weight</th><th>Dale Sign</th><th>Delay</th><th>Flags</th></tr>" +
+          (rows || '<tr><td colspan="7" style="color:var(--muted); text-align:center;">No synapses match active filters.</td></tr>');
+
+        tbl.querySelectorAll(".peer-btn").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            selectedBranch = null;
+            selectNeuron(parseInt(btn.getAttribute("data-peer"), 10));
+          });
+        });
+      }
+
+      function renderAll() {
+        renderKpis();
+        renderColumnSvg();
+        renderPassport();
+        renderBranches();
+        renderSynapseTable();
+      }
+
+      document.getElementById("col-mode-pills").querySelectorAll("button").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          colMode = btn.getAttribute("data-mode");
+          document.getElementById("col-mode-pills").querySelectorAll("button").forEach(function (b) {
+            b.className = b === btn ? "pill active" : "pill";
+          });
+          column = S.generateSingleColumn(colMode, 42);
+          posMap = computeLayoutPositions(column);
+          selectedBranch = null;
+          renderAll();
+        });
+      });
+
+      document.getElementById("edge-filters").querySelectorAll("button").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var fk = btn.getAttribute("data-filter");
+          filters[fk] = !filters[fk];
+          btn.className = filters[fk] ? "pill active" : "pill";
+          renderColumnSvg();
+          renderSynapseTable();
+        });
+      });
+
+      document.getElementById("inp-neuron-id").addEventListener("change", function (e) {
+        selectNeuron(parseInt(e.target.value, 10) || 0);
+      });
+      document.getElementById("btn-prev").addEventListener("click", function () {
+        selectNeuron((selectedId + 99) % 100);
+      });
+      document.getElementById("btn-next").addEventListener("click", function () {
+        selectNeuron((selectedId + 1) % 100);
+      });
+      document.getElementById("btn-inhib").addEventListener("click", function () {
+        var inhibs = column.neurons.filter(function (n) { return n.type_ === 2; });
+        if (inhibs.length) {
+          var nextIdx = inhibs.findIndex(function (n) { return n.id > selectedId; });
+          selectNeuron(inhibs[nextIdx >= 0 ? nextIdx : 0].id);
+        }
+      });
+      document.getElementById("btn-rand").addEventListener("click", function () {
+        selectNeuron(Math.floor(Math.random() * 100));
+      });
+      document.getElementById("btn-all-branches").addEventListener("click", function () {
+        selectedBranch = null;
+        renderAll();
+      });
+
+      renderAll();
+    })();
+  </script>
+</body>
+</html>

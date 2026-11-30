@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>04. 1 ms Tick Pipeline &amp; Observability Contract</title>
+  <link rel="stylesheet" href="shared/theme.css" />
+</head>
+<body>
+  <header id="atlas-nav" class="atlas-nav"></header>
+
+  <main class="container">
+    <section class="page-header">
+      <h1>04. 1 ms Tick Execution Pipeline, Background Glia &amp; WebSocket Stream</h1>
+      <p>
+        End-to-end execution order across <a href="../../src/network/graph.rs"><code>src/network/graph.rs</code></a>,
+        <a href="../../cuda/base_neuron.cu"><code>cuda/base_neuron.cu</code></a>, and
+        <a href="../../src/monitor/streamer.rs"><code>src/monitor/streamer.rs</code></a>.
+      </p>
+    </section>
+
+    <section class="card" style="margin-bottom: 18px;">
+      <div class="card-header">
+        <div>
+          <h2 style="margin:0;">A. Hybrid 1 ms Tick Pipeline (CPU Fallback vs CUDA GPU)</h2>
+          <div class="card-subtitle">Click any stage box to inspect exact source functions, reads/writes, and invariants.</div>
+        </div>
+        <div class="pill-row" style="margin-bottom:0;" id="backend-pills">
+          <button type="button" class="pill active" data-backend="cpu">macOS CPU (Rayon + C++ FFI)</button>
+          <button type="button" class="pill" data-backend="gpu">Linux/Jetson GPU (CUDA Kernels)</button>
+        </div>
+      </div>
+
+      <div class="pill-row" id="stage-row"></div>
+      <div class="inspector-box" id="stage-inspector"></div>
+    </section>
+
+    <section class="card" style="margin-bottom: 18px;">
+      <div class="card-header">
+        <h2 style="margin:0;">B. Macro Biology Background Services &amp; Environment Regulation</h2>
+        <span class="tag">Periodic Maintenance</span>
+      </div>
+      <div class="grid grid-2" id="services-grid"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h2 style="margin:0;">C. Live Observability WebSocket Contract (<code>ws://127.0.0.1:3030/stream</code>)</h2>
+          <div class="card-subtitle">Exact serde JSON schemas from <code>src/monitor/streamer.rs</code> reused by <code>visualizer/</code>.</div>
+        </div>
+        <div class="pill-row" style="margin-bottom:0;" id="ws-pills">
+          <button type="button" class="pill active" data-ws="InitialState">InitialState (Cached)</button>
+          <button type="button" class="pill" data-ws="TickUpdate">TickUpdate (Stream)</button>
+          <button type="button" class="pill" data-ws="IncomingMsg">IncomingMsg (Control)</button>
+        </div>
+      </div>
+      <pre class="json-view" id="ws-json"></pre>
+    </section>
+  </main>
+
+  <script src="shared/engine-schema.js"></script>
+  <script>
+    (function () {
+      var S = window.NeuromorphicSchema;
+      S.renderNav("04_tick_pipeline_and_observability.html");
+
+      var backend = "cpu";
+      var stageIdx = 0;
+      var wsTab = "InitialState";
+
+      document.getElementById("backend-pills").querySelectorAll("button").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          backend = btn.getAttribute("data-backend");
+          stageIdx = 0;
+          document.getElementById("backend-pills").querySelectorAll("button").forEach(function (b) {
+            b.className = b === btn ? "pill active" : "pill";
+          });
+          renderPipeline();
+        });
+      });
+
+      document.getElementById("ws-pills").querySelectorAll("button").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          wsTab = btn.getAttribute("data-ws");
+          document.getElementById("ws-pills").querySelectorAll("button").forEach(function (b) {
+            b.className = b === btn ? "pill active" : "pill";
+          });
+          renderWs();
+        });
+      });
+
+      function renderPipeline() {
+        var stages = S.TICK_PIPELINE[backend];
+        var row = document.getElementById("stage-row");
+        row.innerHTML = stages.map(function (st, idx) {
+          var cls = idx === stageIdx ? "pill active" : "pill";
+          return '<button type="button" class="' + cls + '" data-idx="' + idx + '">' + st.title + "</button>";
+        }).join("");
+        row.querySelectorAll("button").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            stageIdx = parseInt(btn.getAttribute("data-idx"), 10);
+            renderPipeline();
+          });
+        });
+
+        var st = stages[stageIdx];
+        document.getElementById("stage-inspector").innerHTML =
+          '<div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin-bottom:8px;">' +
+            '<h3 style="margin:0; font-size:15px; color:var(--accent);">' + st.title + "</h3>" +
+            '<span class="tag mono">' + st.file + "</span>" +
+          "</div>" +
+          '<table class="kv-table">' +
+            '<tr><th style="width:140px;">Entry Function</th><td class="mono">' + st.fn + "</td></tr>" +
+            '<tr><th>Reads</th><td class="mono">' + st.reads + "</td></tr>" +
+            '<tr><th>Writes</th><td class="mono">' + st.writes + "</td></tr>" +
+            "<tr><th>Parity Notes</th><td>" + st.note + "</td></tr>" +
+          "</table>";
+      }
+
+      function renderServices() {
+        document.getElementById("services-grid").innerHTML = S.TICK_PIPELINE.services.map(function (srv) {
+          return '<div class="inspector-box">' +
+            '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">' +
+              '<strong>' + srv.name + "</strong>" +
+              '<span class="tag">' + srv.cadence + "</span>" +
+            "</div>" +
+            '<div class="mono" style="font-size:11px; color:var(--accent); margin-bottom:6px;">' + srv.file + " :: " + srv.fn + "</div>" +
+            '<div style="color:var(--muted);">' + srv.desc + "</div>" +
+          "</div>";
+        }).join("");
+      }
+
+      function renderWs() {
+        var obj = wsTab === "InitialState"
+          ? S.OBSERVABILITY_WS.initialStateSample
+          : (wsTab === "TickUpdate" ? S.OBSERVABILITY_WS.tickUpdateSample : S.OBSERVABILITY_WS.incomingSample);
+        document.getElementById("ws-json").textContent = JSON.stringify(obj, null, 2);
+      }
+
+      renderPipeline();
+      renderServices();
+      renderWs();
+    })();
+  </script>
+</body>
+</html>
