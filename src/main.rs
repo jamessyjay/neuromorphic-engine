@@ -90,8 +90,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Shared Environment for UI updates
     let default_env = neuromorphic_engine::engine::ffi::Environment {
-        global_oxygen_level: 100.0,
-        global_glucose_level: 100.0,
+        global_oxygen_level: DEFAULT_OXYGEN,
+        global_glucose_level: DEFAULT_GLUCOSE,
         dopamine_multiplier: 1.0,
         toxin_levels: 0.0,
         light_level: 0.0,

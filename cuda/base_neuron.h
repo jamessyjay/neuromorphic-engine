@@ -5,6 +5,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <math.h>
 
 // Cross-platform mock macros for CPU execution on macOS
 #ifndef USE_CUDA
@@ -30,24 +31,37 @@ extern "C" {
 #define MAX_U16_FLOAT 65535.0f
 #define VOLTAGE_SHIFT 100.0f
 #define VOLTAGE_SCALE 100.0f
+#define PACKED_VOLTAGE_MAX_SHIFTED (MAX_U16_FLOAT / VOLTAGE_SCALE) // Max shifted mV encodable in uint16_t
 #define MAX_VESICLES 100.0f
 
 #define NEURON_RESTING_VOLTAGE -70.0f
 #define NEURON_THRESHOLD -55.0f
 #define ACTION_POTENTIAL_PEAK 40.0f
+#define VOLTAGE_MIN_CLAMP -100.0f // Lower voltage saturation clamp (mV)
+#define VOLTAGE_MAX_CLAMP 150.0f  // Upper voltage saturation clamp (mV)
 
 // Metabolic parameters (Phase 40)
-#define ATP_RECOVERY_RATE 37.5f
+#define ATP_RECOVERY_RATE 1.5f // B9: Realistic recovery (~35-50 ms/spike) so bursts deplete ATP (specs/14)
 #define ATP_SPIKE_COST 25.0f
 #define GLUCOSE_CONVERSION_RATE 0.2f
 #define MIN_GLUCOSE_LEVEL 0.1f
 #define GLUCOSE_CONVERT_ATP_RATIO 0.5f
 #define MIN_ATP_RATIO 0.01f
 #define MIN_OXYGEN_LEVEL 0.3f
+#define DEFAULT_MAX_ATP 100.0f // Mean initial ATP capacity (Spec 11)
+#define ATP_RECOVERY_HALF_SCALE 0.5f // Asymptotic recovery denominator fraction of max_atp
+#define HYPOXIA_PENALTY_BASE 0.5f // Baseline oxygen cutoff for hypoxic ATP drain
+#define ACTIVE_PROCESSING_ATP_COST 0.1f // Per-spike proxy ATP drain for incoming synaptic load
+#define GRACE_PERIOD_DRAIN_DIVISOR 5.0f // Startup grace-period passive ATP drain divisor
+#define METABOLIC_SHUTDOWN_ENTER_ATP 15.0f // ATP floor entering metabolic shutdown hysteresis
+#define METABOLIC_SHUTDOWN_EXIT_ATP 40.0f // ATP recovery ceiling exiting metabolic shutdown
+#define MAX_U8_SATURATING 255 // Saturation cap for uint8_t spike counters
 
 // Refractory and Recovery
 #define ABSOLUTE_REFRACTORY_PERIOD 2.0f
 #define VOLTAGE_DECAY_RATE 0.1f // Membrane leak
+#define MIN_LEAK_COEFF 0.1f // Minimum per-neuron leak multiplier floor
+#define MAX_SOMATIC_LEAK_RATE 0.5f // Upper cap on per-tick subthreshold leak
 #define BASELINE_LEAK_RATE 0.0025f
 #define CALCIUM_SPIKE_GAIN 5.0f
 #define FATAL_CALCIUM_LEVEL 1000.0f
@@ -69,13 +83,23 @@ extern "C" {
 #define TRUNK_ATP_COST 5.0f
 #define TUFT_MULTIPLIER 0.5f
 #define PREDICTIVE_VOLTAGE_BOOST 15.0f
+#define PREDICTIVE_STATE_TICKS 20 // Duration of distal predictive state (ms)
+#define PREDICTIVE_THRESHOLD_MARGIN 1.0f // Safety margin below dynamic_threshold for boost
+#define PROXIMAL_BRANCH_MAX_ID 3 // Branches 0..3 are proximal feedforward inputs
+#define BRANCH_TYPE_EMPTY 0 // Unallocated dendritic compartment slot
+#define BRANCH_TYPE_BASAL 1 // Proximal or distal basal compartment
+#define BRANCH_TYPE_TRUNK 2 // Primary apical trunk compartment
+#define BRANCH_TYPE_TUFT 3 // Apical tuft contextual compartment
+#define DEFAULT_NMDA_THRESHOLD -50.0f // Default dendritic NMDA threshold (20 mV above rest)
+#define COMPARTMENT_TRACE_BIT_SHIFT 16u // Bit offset of local_trace inside 32-bit word at nmda_threshold
+#define COMPARTMENT_TRACE_BYTE_MASK 0xFFu // Byte mask for local_trace in 32-bit CAS update
 
 // Metabolic & Homeostatic Constants
 #define METABOLIC_FLOOR 0.6f
 #define EMERGENCY_ATP_SILENCE 20.0f
 #define STDP_LEARNING_RATE 3.0f
 #define VESICLES_PER_SPIKE 1.0f
-#define AGING_WEAR_INC 0.0f
+#define AGING_WEAR_INC 0.0005f // B12: Spike-driven fatigue increment (~2k spikes to sleep threshold)
 #define RECEPTOR_SCALE_CONSTANT 40.0f
 
 // Additional Homeostatic Constants
@@ -88,6 +112,8 @@ extern "C" {
 #define ATP_STRESS_THRESHOLD 30.0f
 // MMN v1.1: Hunger sensitivity. Controls how much the activation threshold increases when ATP is low.
 #define ATP_HUNGER_BETA 0.5f
+#define ATP_HUNGER_MAX_OFFSET 50.0f // B11: Max additive threshold rise scale under low ATP
+#define ATP_HUNGER_MAX_RISE (ATP_HUNGER_MAX_OFFSET * ATP_HUNGER_BETA) // Max hunger threshold shift (+25 mV at 0% ATP)
 #define EMERGENCY_ATP_THRESHOLD 0.01f
 #define EMERGENCY_SILENCE_THRESHOLD 0.0f // Achievable mV, but high (sleep)
 #define CALCIUM_RECOVERY_RATE 1.0f
@@ -96,6 +122,7 @@ extern "C" {
 // Photoreceptor specific
 #define PHOTO_HYPERPOLARIZED -65.0f
 #define PHOTO_DARK_CURRENT -40.0f
+#define PHOTO_VOLTAGE_SPAN (PHOTO_DARK_CURRENT - PHOTO_HYPERPOLARIZED) // Photoreceptor light-to-dark depolarization span (mV)
 #define PHOTO_ACTIVATION_SPEED 0.2f
 #define PHOTO_CONSTANT_LEAK_THRESHOLD -41.0f
 
@@ -119,18 +146,40 @@ extern "C" {
 #define STDP_A_PLUS 0.005f
 #define STDP_A_MINUS 0.007f
 #define STDP_DECAY 0.99f
+#define STDP_TRACE_DECAY 0.9512294f // B8: exp(-1/20) matching STDP_TAU_PLUS = 20 ms
+#define BRANCH_TRACE_DECAY 0.92f // B5: Per-tick dendritic local_trace decay (~12 ms window, specs/14)
+#define LOCAL_TRACE_MAX 255 // Max quantized dendritic STDP trace (NMDA spike)
+#define LOCAL_TRACE_MAX_F 255.0f // Float divisor for normalizing dendritic local_trace
+#define SUB_NMDA_TRACE_MAX 128.0f // Cap for sub-NMDA EPSP/depolarization traces
+#define SUB_NMDA_DEPOL_SPAN 20.0f // Depolarization window (mV) mapped to 0..128 trace
+#define SUB_NMDA_TRACE_PER_MV (SUB_NMDA_TRACE_MAX / SUB_NMDA_DEPOL_SPAN) // Trace units per mV above branch rest
+#define EPSP_TRACE_MIN 16.0f // Minimum local_trace floor recorded on EPSP delivery
+#define EPSP_TRACE_SCALE 3.2f // Voltage-to-trace scale factor for sub-NMDA EPSPs
+#define MAX_PERISOMATIC_SHUNT_MV 30.0f // Cap on perisomatic GABA_A shunting step (mV)
+#define STDP_BASE_LTP_GAIN (STDP_LEARNING_RATE * STDP_A_PLUS) // Baseline LTP scaling factor before env/dopamine modulation
+#define STDP_BASE_LTD_GAIN (STDP_LEARNING_RATE * STDP_A_MINUS) // Baseline LTD scaling factor before env/dopamine modulation
 #define MIN_SYNAPSE_WEIGHT 0.01f
 
 #define CONSTANT_PHOTORECEPTOR_LEAK 2.0f
+#define PHOTO_DELIVERY_BUFFER_MULT 1.5f // Photoreceptor cleft threshold scheduling axonal delivery
+#define PHOTO_DELIVERY_BUFFER_LIMIT (CONSTANT_PHOTORECEPTOR_LEAK * PHOTO_DELIVERY_BUFFER_MULT) // Max cleft buffer before re-scheduling photoreceptor delivery
+#define MIN_SYNAPTIC_DELIVERY_ATP 5.0f // Minimum target ATP required to bind neurotransmitters
 #define BULK_NEUROTRANSMITTER_RELEASE 25.0f
 #define LTP_TIME_WINDOW 20
 #define LTD_TIME_WINDOW 10
 #define LTD_PENALTY_MULTIPLIER 0.5f
+#define STDP_PUNISH_LTP_BASE 2.0f // Base multiplier for anti-Hebbian causal depression
+#define STDP_PUNISH_LTP_WEIGHT_GAIN 2.0f // Weight-proportional gain for anti-Hebbian causal depression
+#define STDP_LTD_HIGH_WEIGHT_RATIO 0.9f // Fraction of MAX_SYNAPSE_WEIGHT above which LTD damps
+#define STDP_LTD_DAMP_THRESHOLD (MAX_SYNAPSE_WEIGHT * STDP_LTD_HIGH_WEIGHT_RATIO) // Weight threshold above which LTD is damped
+#define STDP_LTD_HIGH_WEIGHT_DAMP 0.2f // Damping factor on LTD near upper weight bound
+#define STDP_PUNISH_LTD_SCALE 0.1f // Scale limiting anti-Hebbian acausal potentiation
+#define SYNAPSE_TOMBSTONE_WEIGHT -1.0f // Sentinel weight marking a pruned/deleted synapse
 
 #define SYNAPSE_SCALING_HIGH 25
 #define SYNAPSE_SCALING_LOW 1
-#define SYNAPSE_PENALTY 0.05f
-#define SYNAPSE_RECOVERY 0.01f
+#define SYNAPSE_PENALTY 0.001f  // B15: Gentle homeostatic downscaling so drift never swamps STDP
+#define SYNAPSE_RECOVERY 0.0001f // B15: Gentle homeostatic potentiation on quiet targets
 #define SYNAPSE_RECOVERY_MAX_WEIGHT 5.0f
 #define SYNAPSE_RELIABILITY_THRESHOLD 0.5f
 #define SYNAPSE_RELIABILITY_PENALTY 0.8f
@@ -141,16 +190,36 @@ extern "C" {
 #define ASTROCYTE_ATP_SUPPLY 10.0f
 #define MIN_SYNAPSES_PER_NEURON 3
 #define PRUNING_THRESHOLD 0.25f
+#define PRUNING_MIN_INACTIVE_TICKS 100 // Silence ticks required before weak synapse pruning
+#define PRUNING_INACTIVITY_SATURATION_TICKS 1000.0f // Silence ticks at which pruning probability saturates
+#define SPIKE_WINDOW_RESET_TICKS 1000 // Periodic fallback reset interval for spikes_in_last_window
 
-// Phase Resonance Magic Numbers
+// Phase Resonance & PRNG Constants
 #define THERMAL_NOISE_MAGIC_A 747796405u
 #define THERMAL_NOISE_MAGIC_B 2891336453u
 #define THERMAL_NOISE_MAGIC_C 277803737u
 #define THERMAL_NOISE_SCALE 2.5f
+#define PRNG_UNIT_MOD 10000 // Modulus for integer-to-unit PRNG normalization
+#define PRNG_UNIT_MOD_F 10000.0f // Float divisor matching PRNG_UNIT_MOD
+#define XORSHIFT_SHIFT_A 13 // First Xorshift left-shift bit count
+#define XORSHIFT_SHIFT_B 17 // Second Xorshift right-shift bit count
+#define XORSHIFT_SHIFT_C 5 // Third Xorshift left-shift bit count
+#define GAUSSIAN_EPSILON 0.00001f // Lower clamp preventing log(0) in Box-Muller
+#define MATH_PI 3.14159265 // Pi constant for Box-Muller cosine phase
+#define PCG_TOP_SHIFT 28u // High-4-bit selector for PCG variable shift
+#define PCG_BASE_SHIFT 4u // Minimum right-shift offset in PCG-RXS-M-XS
+#define PCG_XSH_SHIFT 22u // Final avalanche XOR-shift in PCG-RXS-M-XS
+#define PHASE_CYCLE_PERIOD 256 // 8-bit circular internal phase oscillator period
+#define PHASE_HALF_PERIOD 128 // Half-period (anti-phase distance) on [0, 255]
+#define PHASE_HALF_PERIOD_F 128.0f // Float divisor normalizing phase_diff to [0, 1]
 
 // Flags
 #define FLAG_IS_INHIBITED (1 << 0)
 #define FLAG_IS_PREDICTIVE (1 << 1)
+#define SYNAPSE_BRANCH_MASK 0x0F // Low 4 bits of Synapse::flags store target branch_id (0..15)
+#define SYNAPSE_FLAG_INHIBITORY 0x10 // Synapse::flags bit 4: inhibitory GABAergic synapse
+#define SYNAPSE_FLAG_MYELINATED 0x20 // Synapse::flags bit 5: myelinated fast delivery
+#define SYNAPSE_FLAG_PHOTORECEPTOR 0x40 // Synapse::flags bit 6: tonic photoreceptor synapse
 
 // Structural Defaults
 #define DEFAULT_VOLTAGE_VAR 2.0f
@@ -164,6 +233,7 @@ extern "C" {
 #define DEFAULT_COORD_VAR 20.0f
 #define DEFAULT_COORD_CENTER 50.0f
 #define MAX_COORD 100.0f
+#define COORD_SCALE (MAX_U16_FLOAT / MAX_COORD) // World-to-uint16 coordinate packing scale (matches Rust COORD_SCALE)
 
 // Initialization & Defaults
 #define INIT_LEAK_COEFF_MEAN 1.0f
@@ -182,7 +252,31 @@ extern "C" {
 #define THREADS_PER_BLOCK 256
 #define MYELINATED_DELIVERY_TICKS 0
 #define UNMYELINATED_DELIVERY_TICKS 2
+#define INIT_AXONAL_DELAY_MEAN 2.0f // Mean randomized axonal conduction delay (ticks)
+#define INIT_AXONAL_DELAY_STD 1.0f // Std-dev for randomized axonal delay
+#define MIN_AXONAL_DELAY 1 // Minimum non-myelinated axonal conduction delay (ticks)
 #define RANDOM_MODULO_BASE 100
+#define DEBUG_DYING_BREATH_TICK 5001 // One-shot diagnostic tick for post-grace apoptosis log
+#define DEBUG_METABOLISM_LOG_TICK 5005 // One-shot diagnostic tick for neuron 0 ATP log
+#define DEBUG_DISTAL_LOG_NEURON_ID 2 // Diagnostic neuron ID for distal branch trace print
+
+// CUDA WTA Bit-Packing Constants
+#define WTA_VOLTAGE_SHIFT 1000.0f // Offset keeping packed float voltages strictly positive
+#define WTA_PREDICTIVE_BONUS 1000.0f // Tie-break priority bonus for predictive neurons in WTA
+#define WTA_PREDICTIVE_THRESHOLD 500.0f // Threshold distinguishing boosted predictive WTA winners
+#define WTA_TICK_MASK_MOD 1024 // Wrap modulus for 10-bit WTA tick mask
+#define WTA_TICK_MASK 0x3FF // Bitmask extracting 10-bit tick stamp in packed WTA entry
+#define WTA_ID_MASK 0x3FFFFF // Bitmask extracting 22-bit winner neuron ID in WTA entry
+#define WTA_ID_SHIFT 10 // Bit offset of inverted neuron ID in packed 64-bit WTA word
+#define WTA_VOLTAGE_SHIFT_BITS 32 // Bit offset of monotonic voltage bits in packed WTA word
+#define MAX_MINICOLUMNS_PER_COL 50 // Stride for minicolumn_winners lookup table
+#define MAX_WTA_COLUMNS 1000 // Static upper bound on cortical columns for GPU WTA table (dynamic in Phase 5)
+#define MAX_WTA_SLOTS (MAX_WTA_COLUMNS * MAX_MINICOLUMNS_PER_COL) // Total static GPU WTA table entries
+#define WTA_INHIBIT_REFRACTORY_TICKS 5.0f // Inhibition cooldown imposed on WTA losers (ms)
+#define CUDA_ARCH_SHUFFLE_MIN 300 // Minimum SM compute capability supporting warp shuffles
+#define CUDA_ARCH_LDG_MIN 350 // Minimum SM compute capability supporting __ldg read-only cache
+#define CUDA_WARP_SIZE 32 // Threads per CUDA warp
+#define CUDA_WARP_HALF_SIZE 16 // Initial butterfly shuffle stride (half warp)
 
 // Base C-struct matching the BaseNeuron specification (specs/05_oop_architecture.md).
 // Extended with Biology specs (specs/02_neuron_spec.md)
@@ -252,8 +346,15 @@ typedef struct alignas(64) {
     uint32_t active_branches_mask;
     
     // --- Blocks 3-4 (128-255 bytes): Expanded Dendritic Array ---
-    Compartment branches[16];
+    Compartment branches[NUM_BRANCHES];
 } BaseNeuron;
+
+// B11: Sign-safe additive ATP hunger threshold shared by spike & WTA (specs/14)
+static inline __device__ __host__ float compute_dynamic_threshold(const BaseNeuron* n) {
+    float safe_max = fmaxf(1.0f, n->max_atp);
+    float energy_ratio = fminf(1.0f, fmaxf(MIN_ATP_RATIO, n->energy_ATP / safe_max));
+    return n->activation_threshold + ATP_HUNGER_MAX_RISE * (1.0f - energy_ratio);
+}
 
 // Environment Singleton Representation
 typedef struct {

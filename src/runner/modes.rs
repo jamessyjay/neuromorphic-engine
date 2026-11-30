@@ -254,7 +254,7 @@ pub fn setup_benchmark(neurons_count: usize, synapses_count: usize) -> NetworkGr
         if rand::RngExt::random_bool(&mut rng, prob as f64) {
             let base_weight = crate::runner::modes::get_gaussian(&mut rng, DEFAULT_WEIGHT * BASE_WEIGHT_MODIFIER, WEIGHT_SIGMA).max(0.5).min(10.0);
             let is_inhib = n_source.type_ == NeuronType::Interneuron as u8;
-            let weight = if is_inhib { -base_weight } else { base_weight };
+            let weight = base_weight;
             let is_myelin = rand::RngExt::random_bool(&mut rng, MYELIN_PROB);
             
             let branch_id = if target_distal {
@@ -361,7 +361,7 @@ pub fn setup_benchmark(neurons_count: usize, synapses_count: usize) -> NetworkGr
                 outgoing_synapses[i].push(target_id); 
                 
                 let is_inhib = graph.neurons[i].type_ == crate::engine::ffi::NeuronType::Interneuron as u8;
-                let w = if is_inhib { -2.5 } else { 2.5 };
+                let w = 2.5;
                 new_synapses.push((i as u32, target_id, w, is_inhib));
                 added += 1;
             }
@@ -372,8 +372,9 @@ pub fn setup_benchmark(neurons_count: usize, synapses_count: usize) -> NetworkGr
         graph.connect(src, tgt, w, 0, is_inhib, false);
     }
     
-    // Re-optimize memory layout after adding new orphan-saving synapses
+    // Re-optimize memory layout and spatial voxel grid after adding new orphan-saving synapses
     graph.optimize_memory_layout();
+    graph.rebuild_voxel_grid();
     println!("Network generation complete.");
     graph
 }
@@ -527,8 +528,8 @@ pub async fn run_scaling_benchmarks() -> Result<(), Box<dyn std::error::Error>> 
         let num_synapses = num_neurons * crate::engine::constants::SCALING_SYNAPSE_DENSITY;
         let start = Instant::now();
         let dummy_env = std::sync::Arc::new(std::sync::Mutex::new(crate::engine::ffi::Environment {
-            global_oxygen_level: 100.0,
-            global_glucose_level: 100.0,
+            global_oxygen_level: DEFAULT_OXYGEN,
+            global_glucose_level: DEFAULT_GLUCOSE,
             dopamine_multiplier: 1.0,
             toxin_levels: 0.0,
             light_level: 0.0,
@@ -1424,7 +1425,7 @@ pub fn setup_mnist_network() -> crate::network::graph::NetworkGraph {
             if rand::RngExt::random_bool(&mut rng, prob as f64) {
                 let base_weight = crate::runner::modes::get_gaussian(&mut rng, crate::engine::constants::DEFAULT_WEIGHT * crate::engine::constants::BASE_WEIGHT_MODIFIER, crate::engine::constants::WEIGHT_SIGMA).max(0.5).min(10.0);
                 let is_inhib = n_source.type_ == crate::engine::ffi::NeuronType::Interneuron as u8;
-                let weight = if is_inhib { -base_weight } else { base_weight };
+                let weight = base_weight;
                 let is_myelin = rand::RngExt::random_bool(&mut rng, crate::engine::constants::MYELIN_PROB);
                 
                 let branch_id = if target_distal {
@@ -1446,8 +1447,10 @@ pub fn setup_mnist_network() -> crate::network::graph::NetworkGraph {
         n.x = (32768i32 + (i as i32 * 3000 - 15000)).clamp(0, 65535) as u16; // In a row along X
         n.y = 32768; // Center along Y
         n.z = 60000; // In the background
+        n.column_id = crate::engine::constants::MNIST_OUTPUT_COLUMN_ID; // B13: Isolate classifier outputs from col-0 processing WTA collision
+        n.minicolumn_id = i as u8; // B13: Give each digit output its own minicolumn
         n.layer_id = 5; // L5 - Output
-        n.activation_threshold = 20.0; // Phase 56: Lower threshold for outputs to encourage initial babbling
+        n.activation_threshold = crate::engine::constants::PYRAMIDAL_THRESHOLD; // B11: Biological negative spike threshold matching Pyramidal cells
     }
     
     // 4. Connect photoreceptors to Processing neurons
@@ -1461,7 +1464,7 @@ pub fn setup_mnist_network() -> crate::network::graph::NetworkGraph {
             while graph.neurons[target_idx].type_ == crate::engine::ffi::NeuronType::Interneuron as u8 {
                 target_idx = rand::RngExt::random_range(&mut rng, 784..1784);
             }
-            let branch_id = rand::RngExt::random_range(&mut rng, 0..12);
+            let branch_id = rand::RngExt::random_range(&mut rng, 0..crate::engine::constants::PROXIMAL_BRANCH_COUNT); // B16: Feedforward -> proximal branches 0..4
             graph.connect(pr_idx as u32, target_idx as u32, 1.0, branch_id, false, false);
         }
     }
@@ -1471,7 +1474,7 @@ pub fn setup_mnist_network() -> crate::network::graph::NetworkGraph {
     for out_idx in 1784..1794 {
         for _ in 0..250 {
             let src_idx = rand::RngExt::random_range(&mut rng, 784..1784);
-            let branch_id = rand::RngExt::random_range(&mut rng, 0..12);
+            let branch_id = rand::RngExt::random_range(&mut rng, 0..crate::engine::constants::PROXIMAL_BRANCH_COUNT); // B16: Feedforward -> proximal branches 0..4
             let is_inhib = graph.neurons[src_idx].type_ == crate::engine::ffi::NeuronType::Interneuron as u8;
             if !is_inhib { graph.connect(src_idx as u32, out_idx as u32, 1.0, branch_id, false, false); }
         }
@@ -1481,6 +1484,7 @@ pub fn setup_mnist_network() -> crate::network::graph::NetworkGraph {
     graph.output_layer_end = Some(1794);
     
     graph.optimize_memory_layout();
+    graph.rebuild_voxel_grid();
     graph
 }
 pub async fn run_mnist_mode(
@@ -1645,9 +1649,6 @@ pub async fn run_mnist_mode(
             }
         }
         
-        // Output Layer Winner-Take-All (WTA) logic for MNIST Classifier (Indices 1784..1794)
-        graph.apply_classifier_wta(current_tick, 1784, 1794);
-        
         // Track spikes for the current frame
         for i in 0..10 {
             if graph.neurons[1784 + i].last_spike_tick == current_tick {
@@ -1749,8 +1750,9 @@ pub async fn run_mnist_mode(
         
 
         
-        // Export metrics every 100 ticks
+        // Run astrocyte service & export metrics every 100 ticks
         if current_tick > 0 && current_tick % 100 == 0 {
+            graph.run_astrocyte_service(&env); // B15: Reset spikes_in_last_window and maintain ATP/cleft homeostasis
             let correct_count = correct_guesses_history.iter().filter(|&&c| c).count();
             let accuracy = if correct_guesses_history.len() > 0 {
                 (correct_count as f32 / correct_guesses_history.len() as f32) * 100.0

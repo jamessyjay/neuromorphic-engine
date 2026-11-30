@@ -111,7 +111,7 @@ impl NetworkGraph {
     pub fn snapshot_synapses(&self) -> HashMap<(u32, u32, u8), f32> {
         let mut map = HashMap::new();
         for s in &self.synapses {
-            let branch_id = s.flags & 0x07;
+            let branch_id = s.flags & crate::engine::constants::SYNAPSE_BRANCH_MASK;
             map.insert((s.source_id, s.target_id, branch_id), s.weight);
         }
         map
@@ -255,6 +255,7 @@ impl NetworkGraph {
         let mut synapse_counts = vec![0u32; self.neurons.len()];
         
         for s in &self.synapses {
+            if s.weight < 0.0 { continue; } // B3: Skip dead tombstones during scaling summation
             let tid = s.target_id as usize;
             if tid < weight_sums.len() {
                 weight_sums[tid] += s.weight;
@@ -263,6 +264,7 @@ impl NetworkGraph {
         }
         
         for s in &mut self.synapses {
+            if s.weight < 0.0 { continue; } // B3: Prevent homeostatic floor from resurrecting tombstones
             let tid = s.target_id as usize;
             if tid < weight_sums.len() {
                 let count = synapse_counts[tid] as f32;
@@ -277,6 +279,15 @@ impl NetworkGraph {
                 }
             }
         }
+    }
+
+    /// B11: Sign-safe additive ATP hunger threshold matching C++/CUDA compute_dynamic_threshold (specs/14).
+    #[inline]
+    fn compute_dynamic_threshold(n: &BaseNeuron) -> f32 {
+        let safe_max = n.max_atp.max(1.0);
+        let energy_ratio = (n.energy_atp / safe_max).clamp(crate::engine::constants::MIN_ATP_RATIO, 1.0);
+        n.activation_threshold
+            + crate::engine::constants::ATP_HUNGER_MAX_RISE * (1.0 - energy_ratio)
     }
 
 
@@ -306,7 +317,8 @@ impl NetworkGraph {
             let minicolumn_winners: Vec<AtomicU64> = (0..num_minicolumns).map(|_| AtomicU64::new(0)).collect();
             
             self.neurons.par_iter().for_each(|n| {
-                if n.is_alive == 1 && n.current_voltage > n.activation_threshold && (n.type_ == 0 || n.type_ == 2) {
+                let dyn_thresh = Self::compute_dynamic_threshold(n);
+                if n.is_alive == 1 && n.current_voltage > dyn_thresh && (n.type_ == 0 || n.type_ == 2) {
                     let idx = (n.column_id as usize) * 50 + (n.minicolumn_id as usize);
                     if idx < minicolumn_winners.len() {
                         let is_pred = (n.status_flags & crate::engine::constants::FLAG_IS_PREDICTIVE) != 0;
@@ -349,12 +361,8 @@ impl NetworkGraph {
                             let winner_inv_id = (winner_val & 0x7FFFFFFF) as u32;
                             let winner_id = 0x7FFFFFFF - winner_inv_id;
                             
-                            if !winner_was_predictive {
-                                // Surprise! Bursting (No predictive neurons crossed threshold)
-                                if n.current_voltage <= n.activation_threshold {
-                                    n.current_voltage = n.activation_threshold + 5.0;
-                                }
-                            } else if n.id != winner_id {
+                            // Surprise bursting: omit lateral inhibition unless a predictive neuron won
+                            if winner_was_predictive && n.id != winner_id {
                                 n.status_flags |= crate::engine::constants::FLAG_IS_INHIBITED;
                                 n.current_voltage = n.resting_voltage - 10.0;
                                 n.refractory_time_left = 5.0;
@@ -428,13 +436,14 @@ impl NetworkGraph {
     pub fn apply_classifier_wta(&mut self, current_tick: u32, start_idx: usize, end_idx: usize) {
         if self.neurons.len() >= end_idx {
             let mut winner_id: Option<usize> = None;
+            let mut best_v = f32::NEG_INFINITY; // B13: Unbiased max-voltage winner selection (no index-0 bias)
             
-            // 1. Did anyone actually spike this tick?
+            // 1. Pick highest-voltage spiking winner this tick
             for i in start_idx..end_idx {
                 let n = &self.neurons[i];
-                if n.is_alive == 1 && n.last_spike_tick == current_tick {
+                if n.is_alive == 1 && n.last_spike_tick == current_tick && n.current_voltage > best_v {
+                    best_v = n.current_voltage;
                     winner_id = Some(i);
-                    break;
                 }
             }
             
@@ -460,11 +469,11 @@ impl NetworkGraph {
     }
 
     pub fn apply_sdr_tuning(&mut self, current_tick: u32) {
-        // SDR Tuning for L4 (Target Sparsity 5%)
+        // SDR Tuning for L4 (Target Sparsity 5%), excluding Photoreceptors
         let mut l4_total = 0;
         let mut l4_active = 0;
         for n in &self.neurons {
-            if n.layer_id == 4 && n.is_alive == 1 {
+            if n.layer_id == 4 && n.is_alive == 1 && n.type_ != NeuronType::Photoreceptor as u8 {
                 l4_total += 1;
                 if n.last_spike_tick == current_tick {
                     l4_active += 1;
@@ -479,7 +488,7 @@ impl NetworkGraph {
             let adjustment = (activity - 0.05) * gamma;
             
             for n in &mut self.neurons {
-                if n.layer_id == 4 && n.is_alive == 1 {
+                if n.layer_id == 4 && n.is_alive == 1 && n.type_ != NeuronType::Photoreceptor as u8 {
                     n.activation_threshold += adjustment;
                     // Clamp threshold to reasonable biological limits
                     n.activation_threshold = n.activation_threshold.clamp(-65.0, 10.0);
@@ -489,21 +498,30 @@ impl NetworkGraph {
     }
 
     pub fn connect(&mut self, source_id: u32, target_id: u32, weight: f32, branch_id: u8, is_inhibitory: bool, is_myelinated: bool) {
-        let mut flags = branch_id & 0x0F; // Bits 0-3
+        let weight = if is_inhibitory { weight.abs() } else { weight }; // B3: Dale's Law (sign in flags, weight >= 0)
+        let branch_idx = branch_id & crate::engine::constants::SYNAPSE_BRANCH_MASK; // B16: Full 4-bit branch mask (0..15)
+        let mut flags = branch_idx; // Bits 0-3
         if is_inhibitory { flags |= 0x10; } // Bit 4
         if is_myelinated { flags |= 0x20; } // Bit 5
+        if (source_id as usize) < self.neurons.len() && self.neurons[source_id as usize].type_ == NeuronType::Photoreceptor as u8 {
+            flags |= 0x40; // Bit 6: is_photoreceptor
+        }
         
         // Ensure the branch is marked active in the mask so evaluate_branches doesn't skip it
         if target_id < self.neurons.len() as u32 {
-            self.neurons[target_id as usize].active_branches_mask |= 1 << branch_id;
+            self.neurons[target_id as usize].active_branches_mask |= 1 << branch_idx;
             
-            // If the branch is completely uninitialized (type 0), initialize it as a default Basal branch
-            if self.neurons[target_id as usize].branches[branch_id as usize].branch_type == 0 {
-                self.neurons[target_id as usize].branches[branch_id as usize].branch_type = 1; // 1 = Basal
-                self.neurons[target_id as usize].branches[branch_id as usize].nmda_threshold = crate::engine::constants::NMDA_THRESHOLD_PACKED;
-                self.neurons[target_id as usize].branches[branch_id as usize].voltage = crate::engine::constants::RESTING_VOLTAGE_PACKED;
-                self.neurons[target_id as usize].branches[branch_id as usize].refractory_timer = 0;
-                self.neurons[target_id as usize].branches[branch_id as usize].local_trace = 0;
+            // If the branch is completely uninitialized (type 0), initialize it according to its role
+            if self.neurons[target_id as usize].branches[branch_idx as usize].branch_type == 0 {
+                let b_type = match branch_idx {
+                    0..=11 => 1, // Proximal (0..4) & Distal (4..12) Basal (avoids 2.0x Trunk amplification/ATP drain)
+                    _ => 3,      // Apical (12..16) Tuft
+                };
+                self.neurons[target_id as usize].branches[branch_idx as usize].branch_type = b_type;
+                self.neurons[target_id as usize].branches[branch_idx as usize].nmda_threshold = crate::engine::constants::NMDA_THRESHOLD_PACKED;
+                self.neurons[target_id as usize].branches[branch_idx as usize].voltage = crate::engine::constants::RESTING_VOLTAGE_PACKED;
+                self.neurons[target_id as usize].branches[branch_idx as usize].refractory_timer = 0;
+                self.neurons[target_id as usize].branches[branch_idx as usize].local_trace = 0;
             }
         }
         
@@ -689,72 +707,87 @@ impl NetworkGraph {
 
     // Cortical Column WTA Inhibition (v0.5.0)
     pub fn apply_wta_inhibition(&mut self) {
-        #[cfg(feature = "cuda")]
-        return; // Skip Rust CPU WTA if running on CUDA
-
-        for n in &mut self.neurons {
-            n.status_flags &= !crate::engine::constants::FLAG_IS_INHIBITED;
-        }
-
-        // We assume max 100 columns and 50 minicolumns for the flattened array to avoid HashMap
-        // This easily covers our 10,000 neuron scale.
-        // Index = column_id * 50 + minicolumn_id
-        let mut minicolumn_winners = vec![u32::MAX; 100 * 50]; 
-        let mut minicolumn_winner_v = vec![-1000.0f32; 100 * 50];
-
-        // Find winners (highest voltage or first to spike)
-        for n in &self.neurons {
-            if n.is_alive == 0 { continue; }
-            
-            // Only pyramidal and interneurons participate in minicolumn WTA
-            if n.type_ != crate::engine::ffi::NeuronType::Pyramidal as u8 && 
-               n.type_ != crate::engine::ffi::NeuronType::Interneuron as u8 {
-                continue;
+        #[cfg(not(feature = "cuda"))]
+        {
+            for n in &mut self.neurons {
+                n.status_flags &= !crate::engine::constants::FLAG_IS_INHIBITED;
             }
-            
-            if n.current_voltage > n.activation_threshold {
-                let idx = (n.column_id as usize) * 50 + (n.minicolumn_id as usize);
-                if idx < minicolumn_winners.len() {
-                    if n.current_voltage > minicolumn_winner_v[idx] {
-                        minicolumn_winners[idx] = n.id;
-                        minicolumn_winner_v[idx] = n.current_voltage;
+
+            // We assume max 100 columns and 50 minicolumns for the flattened array to avoid HashMap
+            // This easily covers our 10,000 neuron scale.
+            // Index = column_id * 50 + minicolumn_id
+            let mut minicolumn_winners = vec![u32::MAX; 100 * 50]; 
+            let mut minicolumn_winner_v = vec![-1000.0f32; 100 * 50];
+
+            // Find winners (highest voltage or first to spike)
+            for n in &self.neurons {
+                if n.is_alive == 0 { continue; }
+                
+                // Only pyramidal and interneurons participate in minicolumn WTA
+                if n.type_ != crate::engine::ffi::NeuronType::Pyramidal as u8 && 
+                   n.type_ != crate::engine::ffi::NeuronType::Interneuron as u8 {
+                    continue;
+                }
+                
+                if n.current_voltage > Self::compute_dynamic_threshold(n) {
+                    let idx = (n.column_id as usize) * 50 + (n.minicolumn_id as usize);
+                    if idx < minicolumn_winners.len() {
+                        if n.current_voltage > minicolumn_winner_v[idx] {
+                            minicolumn_winners[idx] = n.id;
+                            minicolumn_winner_v[idx] = n.current_voltage;
+                        }
                     }
                 }
             }
-        }
-        
-        // Apply inhibition to losers
-        for n in &mut self.neurons {
-            if n.is_alive == 0 { continue; }
             
-            let idx = (n.column_id as usize) * 50 + (n.minicolumn_id as usize);
-            if idx < minicolumn_winners.len() {
-                let winner_id = minicolumn_winners[idx];
-                if winner_id != u32::MAX && n.id != winner_id {
-                    n.status_flags |= crate::engine::constants::FLAG_IS_INHIBITED;
-                    // Lateral inhibition hyperpolarizes the neuron
-                    n.current_voltage = n.resting_voltage - 10.0;
+            // Apply inhibition to losers
+            for n in &mut self.neurons {
+                if n.is_alive == 0 { continue; }
+                
+                let idx = (n.column_id as usize) * 50 + (n.minicolumn_id as usize);
+                if idx < minicolumn_winners.len() {
+                    let winner_id = minicolumn_winners[idx];
+                    if winner_id != u32::MAX && n.id != winner_id {
+                        n.status_flags |= crate::engine::constants::FLAG_IS_INHIBITED;
+                        // Lateral inhibition hyperpolarizes the neuron
+                        n.current_voltage = n.resting_voltage - 10.0;
+                    }
                 }
             }
         }
     }
 
+    /// B16: Rebuilds spatial hash buckets after neuron coordinates are updated post-creation.
+    pub fn rebuild_voxel_grid(&mut self) {
+        self.voxel_grid.clear();
+        let voxel_size = 10.0;
+        for n in &self.neurons {
+            let true_x = (n.x as f32 / COORD_SCALE) / voxel_size;
+            let true_y = (n.y as f32 / COORD_SCALE) / voxel_size;
+            let true_z = (n.z as f32 / COORD_SCALE) / voxel_size;
+            let voxel_key = (true_x as i16, true_y as i16, true_z as i16);
+            self.voxel_grid.entry(voxel_key).or_insert_with(Vec::new).push(n.id);
+        }
+    }
 
     pub fn grow_dendritic_tree(&mut self, neuron_id: u32) {
         let mut rng = rand::rng();
         let num_branches = rng.random_range(2..=4);
         let n = &mut self.neurons[neuron_id as usize];
         
-        // Zero-alloc unique branch selection using a fixed array
-        let mut indices: [u8; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
-        for i in (1..8).rev() {
+        // Zero-alloc unique branch selection across all 16 branches respecting role assignment
+        let mut indices: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+        for i in (1..16).rev() {
             let j = rng.random_range(0..=i);
             indices.swap(i, j);
         }
 
         for i in 0..num_branches {
             let idx = indices[i as usize] as usize;
-            let b_type = rng.random_range(1..=3) as u8;
+            let b_type = match idx {
+                0..=11 => 1, // Proximal (0..4) & Distal (4..12) Basal
+                _ => 3,      // Apical (12..16) Tuft
+            };
             n.branches[idx].branch_type = b_type;
             n.active_branches_mask |= 1 << idx;
             n.branches[idx].nmda_threshold = crate::engine::constants::NMDA_THRESHOLD_PACKED;

@@ -16,6 +16,7 @@ fn default_env() -> neuromorphic_engine::engine::ffi::Environment {
 }
 
 // 11. Test "Photophobia" (Photoreceptor Transduction)
+/// Verifies photoreceptor membrane hyperpolarizes gradually across ticks under step light input.
 #[test]
 fn test_photoreceptor_transduction() {
     let mut graph = NetworkGraph::new();
@@ -49,6 +50,7 @@ fn test_photoreceptor_transduction() {
 }
 
 // 12. Test "Coincidence Effect" (NMDA Multiplexing)
+/// Verifies predictive distal context lowers coincidence threshold relative to an unpredicted control neuron.
 #[test]
 fn test_nmda_multiplexing() {
     let mut graph = NetworkGraph::new();
@@ -68,9 +70,9 @@ fn test_nmda_multiplexing() {
     graph.neurons[n_a as usize].activation_threshold = -50.0;
     graph.neurons[n_b as usize].activation_threshold = -50.0;
     
-    // Connect src to both with weak signal
-    graph.connect(src, n_a, 5.0, 0, false, false);
-    graph.connect(src, n_b, 5.0, 0, false, false);
+    // Connect src to both with weak signal (sub-NMDA so coincidence with predictive boost separates A vs B)
+    graph.connect(src, n_a, 0.25, 0, false, false);
+    graph.connect(src, n_b, 0.25, 0, false, false);
     
     // Force spike on src
     graph.neurons[src as usize].current_voltage = 100.0;
@@ -94,6 +96,7 @@ fn test_nmda_multiplexing() {
 }
 
 // 13. Test "Resource Starvation" (Metabolic Death)
+/// Verifies total oxygen and glucose deprivation drains ATP to exhaustion/death despite forced excitation.
 #[test]
 fn test_metabolic_death() {
     let mut graph = NetworkGraph::new();
@@ -124,6 +127,7 @@ fn test_metabolic_death() {
 }
 
 // 14. Test "Synaptic Armor" (Weight Consolidation)
+/// Verifies strong near-saturated synapses resist LTD forgetting more strongly than weak synapses.
 #[test]
 fn test_synaptic_armor() {
     let mut graph = NetworkGraph::new();
@@ -157,6 +161,7 @@ fn test_synaptic_armor() {
 }
 
 // 15. Test "Wire Check" (Pathfinding Audit)
+/// Verifies connected feed-forward topology reaches output layer neurons from sensory photoreceptors.
 #[test]
 fn test_pathfinding_audit() {
     let mut graph = NetworkGraph::new();

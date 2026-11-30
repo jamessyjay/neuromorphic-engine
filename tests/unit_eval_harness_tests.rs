@@ -16,6 +16,7 @@ fn physical_env() -> Environment {
     }
 }
 
+/// Verifies 7-axis scorecard aggregation, maturity band boundaries, and JSON round-trip serialization.
 #[test]
 fn test_scorecard_aggregation_bands_and_json_roundtrip() {
     assert_eq!(MaturityBand::from_score(0.0), MaturityBand::BrokenPhysics);
@@ -82,6 +83,7 @@ fn test_scorecard_aggregation_bands_and_json_roundtrip() {
     let _ = std::fs::remove_file(&out_path);
 }
 
+/// Verifies the anti-cheat auditor flags non-physical O2/glucose levels and all 5 protocol hacks.
 #[test]
 fn test_anti_cheat_flags_non_physical_env_and_protocol_hacks() {
     let clean = audit_environment_and_layouts(&physical_env(), &EvalProtocolFlags::default());
@@ -132,31 +134,41 @@ fn test_anti_cheat_flags_non_physical_env_and_protocol_hacks() {
     }
 }
 
+/// Verifies Tier 0 flags bad environment bounds and passes Gate 1 Axis 1 + MNIST + layout on a clean env.
 #[test]
-fn test_tier0_eval_honestly_detects_phase0_defects() {
+fn test_tier0_eval_catches_bad_env_and_passes_clean_gate1() {
     let mut main_like_env = physical_env();
     main_like_env.global_oxygen_level = 100.0;
     main_like_env.global_glucose_level = 100.0;
 
-    let scorecard = run_eval_tier(0, &main_like_env, "data", None).unwrap();
-    assert!(!scorecard.anti_cheat.passed);
-    assert_eq!(scorecard.anti_cheat.violations.len(), 2);
-    assert_eq!(scorecard.maturity_band, MaturityBand::BrokenPhysics);
-    assert_eq!(scorecard.axes.len(), 7);
+    let bad_scorecard = run_eval_tier(0, &main_like_env, "data", None).unwrap();
+    assert!(!bad_scorecard.anti_cheat.passed);
+    assert_eq!(bad_scorecard.anti_cheat.violations.len(), 2);
+    assert_eq!(bad_scorecard.maturity_band, MaturityBand::BrokenPhysics);
+    assert_eq!(bad_scorecard.axes.len(), 7);
 
-    let axis1 = &scorecard.axes[0];
+    let bad_axis1 = &bad_scorecard.axes[0];
+    assert_eq!(bad_axis1.id, 1);
+    assert!(!bad_axis1.passed);
+    assert_eq!(bad_axis1.earned_points, 0.0);
+    assert!(!bad_axis1.metrics[3].passed, "Expected O2/Glucose=100 env bounds check to fail");
+
+    let clean_scorecard = run_eval_tier(0, &physical_env(), "data", None).unwrap();
+    assert!(clean_scorecard.anti_cheat.passed, "Expected clean env to pass anti-cheat: {:?}", clean_scorecard.anti_cheat.violations);
+    assert_eq!(clean_scorecard.anti_cheat.violations.len(), 0);
+    assert!((clean_scorecard.total_score - 17.0).abs() < 1e-6, "Expected Tier 0 Gate 1 score 17.0, got {}", clean_scorecard.total_score);
+
+    let axis1 = &clean_scorecard.axes[0];
     assert_eq!(axis1.id, 1);
-    assert!(!axis1.passed);
-    assert_eq!(axis1.earned_points, 0.0);
-    // Somatic leak, Proximal NMDA, Natural STDP, Env bounds all fail in Phase 0
-    assert!(axis1.metrics.iter().all(|m| !m.passed), "Expected all Axis 1 Phase 0 baseline checks to fail: {:?}", axis1.metrics);
+    assert!(axis1.passed, "Expected Axis 1 to pass Gate 1: {:?}", axis1.metrics);
+    assert!((axis1.earned_points - 15.0).abs() < 1e-6);
 
-    let axis3 = &scorecard.axes[2];
+    let axis3 = &clean_scorecard.axes[2];
     assert_eq!(axis3.id, 3);
     assert_eq!(axis3.metrics.len(), 1);
     assert!(axis3.metrics[0].passed, "Expected MNIST 60k/10k dataset check to pass");
 
-    let axis7 = &scorecard.axes[6];
+    let axis7 = &clean_scorecard.axes[6];
     assert_eq!(axis7.id, 7);
     assert_eq!(axis7.metrics.len(), 1);
     assert!(axis7.metrics[0].passed, "Expected FFI struct layout check to pass");

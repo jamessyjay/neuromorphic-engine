@@ -14,6 +14,7 @@ fn default_env() -> Environment {
 }
 
 // 26. Test "Pacemaker Rhythm"
+/// Verifies pacemaker neurons depolarize autonomously and spike rhythmically without external input.
 #[test]
 fn test_pacemaker_rhythm() {
     let mut graph = NetworkGraph::new();
@@ -37,6 +38,7 @@ fn test_pacemaker_rhythm() {
 }
 
 // 27. Test "Photoreceptor Dark Current"
+/// Verifies photoreceptors maintain a depolarized dark current (~-40 mV) with zero pixel input.
 #[test]
 fn test_photoreceptor_dark_current() {
     let mut graph = NetworkGraph::new();
@@ -54,6 +56,7 @@ fn test_photoreceptor_dark_current() {
 }
 
 // 28. Test "Photoreceptor Light Bleach"
+/// Verifies photoreceptors hyperpolarize toward ~-65 mV when exposed to bright pixel input.
 #[test]
 fn test_photoreceptor_light_bleach() {
     let mut graph = NetworkGraph::new();
@@ -73,26 +76,38 @@ fn test_photoreceptor_light_bleach() {
 }
 
 // 29. Test "Nociceptor Sensitization"
+/// Verifies nociceptors stay unchanged while idle (B12 fix) and lower threshold only when firing noxious spikes.
 #[test]
 fn test_nociceptor_sensitization() {
     let mut graph = NetworkGraph::new();
     let id = graph.add_neuron(NeuronType::Nociceptor);
-    let env = default_env();
+    let mut env = default_env();
+    env.thermal_noise_scale = 0.0;
     
     let initial_threshold = graph.neurons[id as usize].activation_threshold;
     
+    // Idle nociceptor must NOT sensitize without noxious spikes
     for tick in 1..=50 {
-        // Nociceptor sensitizes when it tries to spike but doesn't have ATP, or during normal updates
-        // Let's just tick it with normal voltage
+        graph.tick(tick, env.clone());
+    }
+    let idle_threshold = graph.neurons[id as usize].activation_threshold;
+    assert_eq!(idle_threshold, initial_threshold, "Idle nociceptor must not sensitize without firing");
+
+    // Driven noxious spikes MUST sensitize (lower activation_threshold)
+    for tick in 51..=100 {
+        if graph.neurons[id as usize].refractory_time_left <= 0.0 {
+            graph.neurons[id as usize].current_voltage = 40.0;
+        }
         graph.tick(tick, env.clone());
     }
     
     let final_threshold = graph.neurons[id as usize].activation_threshold;
-    println!("Init: {}, Final: {}", initial_threshold, final_threshold);
-    assert!(final_threshold < initial_threshold, "Nociceptor threshold should drop (sensitize) over time");
+    println!("Init: {}, Idle: {}, Final: {}", initial_threshold, idle_threshold, final_threshold);
+    assert!(final_threshold < initial_threshold, "Driven nociceptor threshold should drop (sensitize) on noxious spikes");
 }
 
 // 30. Test "Purkinje Output Integrity"
+/// Verifies silent Purkinje neurons do not spontaneously trigger downstream motor targets at rest.
 #[test]
 fn test_purkinje_output_integrity() {
     let mut graph = NetworkGraph::new();

@@ -1,6 +1,7 @@
 use neuromorphic_engine::runner::modes::setup_benchmark;
 use neuromorphic_engine::engine::ffi::NeuronType;
 
+/// Verifies benchmark network cell-type ratios and Dale's Law (positive weights, inhibitory bit in flags).
 #[test]
 fn test_network_generation_proportions() {
     let num_neurons = 10_000;
@@ -53,7 +54,7 @@ fn test_network_generation_proportions() {
         let has_inhibitory_flag = (syn.flags & 0x10) != 0;
 
         if is_inhibitory_type {
-            assert!(syn.weight < 0.0, "Interneuron synapse must have negative weight, got {}", syn.weight);
+            assert!(syn.weight > 0.0, "Inhibitory synapse must have positive weight (B3 Dale's Law), got {}", syn.weight);
             assert!(has_inhibitory_flag, "Interneuron synapse must have inhibitory flag set");
             checked_inhibitory += 1;
         } else {
@@ -68,6 +69,7 @@ fn test_network_generation_proportions() {
     assert!(checked_excitatory > 0, "No excitatory synapses were generated!");
 }
 
+/// Verifies spatial neurogenesis obeys short-range P(L) ~ L^(-3/2) wiring clustering via voxel hashing.
 #[test]
 fn test_thermodynamic_control() {
     let mut graph = neuromorphic_engine::network::graph::NetworkGraph::new();

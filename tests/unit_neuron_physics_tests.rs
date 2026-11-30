@@ -29,6 +29,7 @@ fn unpack_voltage(v: u16) -> f32 {
     (v as f32 / 100.0) - 100.0
 }
 
+/// Verifies sign-safe additive ATP hunger gating raises thresholds on both negative and positive base thresholds.
 #[test]
 fn test_atp_gating_starvation_filter() {
     let mut n_fed = unsafe { std::mem::zeroed::<BaseNeuron>() };
@@ -46,16 +47,23 @@ fn test_atp_gating_starvation_filter() {
     // Both should have same base thresholds
     assert!((n_fed.activation_threshold - n_starving.activation_threshold).abs() < 0.01);
     
-    // Calculate dynamic thresholds in Rust to assert
-    let fed_ratio = (n_fed.energy_atp / n_fed.max_atp).max(0.01);
-    let starving_ratio = (n_starving.energy_atp / n_starving.max_atp).max(0.01);
-    
-    let fed_dyn_thresh = n_fed.activation_threshold * (1.0 - 0.5 * (1.0 - fed_ratio));
-    let starving_dyn_thresh = n_starving.activation_threshold * (1.0 - 0.5 * (1.0 - starving_ratio));
+    // Calculate dynamic thresholds in Rust using sign-safe additive formula
+    let compute_dyn = |n: &BaseNeuron| -> f32 {
+        let ratio = (n.energy_atp / n.max_atp.max(1.0)).clamp(0.01, 1.0);
+        n.activation_threshold + 50.0 * 0.5 * (1.0 - ratio)
+    };
+    let fed_dyn_thresh = compute_dyn(&n_fed);
+    let starving_dyn_thresh = compute_dyn(&n_starving);
     
     // Assert physiological correctness:
     // Starving threshold must be greater (closer to zero) than fed threshold!
     assert!(starving_dyn_thresh > fed_dyn_thresh, "Starving threshold must be greater (closer to zero) than fed threshold");
+
+    // Verify positive-threshold starvation also raises threshold (B11)
+    let mut n_pos = n_starving;
+    n_pos.activation_threshold = 20.0;
+    let pos_starving_thresh = compute_dyn(&n_pos);
+    assert!(pos_starving_thresh > 40.0, "Positive threshold under starvation must increase (20 -> ~44.75), got {}", pos_starving_thresh);
     
     println!("[ATP-GATING] Fed threshold: {:.2} mV | Starving threshold: {:.2} mV", fed_dyn_thresh, starving_dyn_thresh);
 
@@ -82,6 +90,7 @@ fn test_atp_gating_starvation_filter() {
 }
 
 
+/// Verifies circular internal oscillator phase modulates synaptic gain between synchronized and anti-phase pairs.
 #[test]
 fn test_phase_resonance_internal_clock() {
     let mut source = unsafe { std::mem::zeroed::<BaseNeuron>() };
@@ -140,6 +149,7 @@ fn test_phase_resonance_internal_clock() {
     assert!(v_async < 0.01, "Target Async should receive near zero signal due to total destructive interference");
 }
 
+/// Verifies STDP strengthens only the dendrite receiving an active natural EPSP trace and leaves silent branches unchanged.
 #[test]
 fn test_precise_stdp_targeted_dendritic_learning() {
     let mut source1 = unsafe { std::mem::zeroed::<BaseNeuron>() };
@@ -152,13 +162,12 @@ fn test_precise_stdp_targeted_dendritic_learning() {
         init_neuron(&mut target, 2, NeuronType::Pyramidal, 44);
     }
     
-    // Set spike traces so learning can happen
-    source1.spike_trace = 1.0;
-    source2.spike_trace = 1.0;
-    
-    // Artificial branch activity traces
-    target.branches[0].local_trace = 255;
-    target.branches[4].local_trace = 0;
+    source1.axonal_delay = 1; // Delivers on tick 2 -> naturally raises branch 0 local_trace
+    source2.axonal_delay = 10; // In transit during tick 2..3 -> branch 1 local_trace stays 0
+    target.spikes_in_last_window = 10; // Disable homeostatic drift
+    target.active_branches_mask |= (1 << 0) | (1 << 1);
+    target.branches[0].branch_type = 1;
+    target.branches[1].branch_type = 1;
     
     // Setup synapses
     let mut syn1 = unsafe { std::mem::zeroed::<Synapse>() };
@@ -174,32 +183,41 @@ fn test_precise_stdp_targeted_dendritic_learning() {
     syn2.flags = 0x01; // Branch 1, excitatory
     
     let mut env = default_env();
-    env.stdp_learning_rate = 0.5; // High learning rate to see effect
+    env.thermal_noise_scale = 0.0;
+    env.stdp_learning_rate = 1.0;
     
-    // Source spiked earlier to satisfy causality (tick 1)
-    source1.last_spike_tick = 1;
-    source2.last_spike_tick = 1;
-    
-    // Target spikes right now (tick 2)
-    target.last_spike_tick = 2;
-    
+    // Both sources spike at tick 1
+    source1.current_voltage = 40.0;
+    source2.current_voltage = 40.0;
     let mut neurons = vec![source1, source2, target];
-    
-    unsafe {
-        tick_synapse_cpu(&mut syn1, neurons.as_mut_ptr(), env.clone(), 2);
-        tick_synapse_cpu(&mut syn2, neurons.as_mut_ptr(), env.clone(), 2);
+
+    for tick in 1..=3 {
+        if tick == 3 {
+            neurons[2].current_voltage = 40.0;
+        }
+        unsafe {
+            for n in &mut neurons {
+                tick_neuron_prepare_cpu(n, env.clone(), tick);
+            }
+            for n in &mut neurons {
+                tick_neuron_spike_cpu(n, env.clone(), tick);
+            }
+            tick_synapse_cpu(&mut syn1, neurons.as_mut_ptr(), env.clone(), tick);
+            tick_synapse_cpu(&mut syn2, neurons.as_mut_ptr(), env.clone(), tick);
+        }
     }
     
     let weight1 = syn1.weight;
     let weight2 = syn2.weight;
     
-    println!("Synapse 1 (Trace 255) Weight: {}", weight1);
-    println!("Synapse 2 (Trace 0) Weight: {}", weight2);
+    println!("Synapse 1 (Branch 0 active) Weight: {}", weight1);
+    println!("Synapse 2 (Branch 1 silent) Weight: {}", weight2);
     
-    assert!(weight1 > 2.011, "Synapse 1 should have learned (LTP applied)");
-    assert!((weight2 - 2.01).abs() < 0.001, "Synapse 2 should not have learned (no branch trace)");
+    assert!(weight1 > 2.011, "Synapse 1 should have learned (natural branch 0 trace)");
+    assert!((weight2 - 2.0).abs() < 0.001, "Synapse 2 should not have learned (no branch 1 trace), got {}", weight2);
 }
 
+/// Verifies NMDA logical-AND coincidence: distributed subthreshold inputs stay subthreshold while focused suprathreshold input fires.
 #[test]
 fn test_nmda_multiplexing_logical_and() {
     let mut n_dist = unsafe { std::mem::zeroed::<BaseNeuron>() };
@@ -265,6 +283,7 @@ struct SnapshotMetric {
     trace0: u8,
 }
 
+/// Verifies 100-tick single-neuron deterministic trajectory matches the saved Phase 1 golden snapshot.
 #[test]
 fn test_the_matrix_golden_master_snapshot() {
     let mut neuron = unsafe { std::mem::zeroed::<BaseNeuron>() };
@@ -284,10 +303,10 @@ fn test_the_matrix_golden_master_snapshot() {
             tick_neuron_prepare_cpu(&mut neuron, env.clone(), tick); tick_neuron_spike_cpu(&mut neuron, env.clone(), tick);
         }
         
-        // Calculate dynamic threshold
-        let energy_ratio = (neuron.energy_atp / neuron.max_atp).max(0.01);
-        // ATP_HUNGER_BETA = 0.5
-        let dyn_thresh = neuron.activation_threshold * (1.0 - 0.5 * (1.0 - energy_ratio));
+        // Calculate dynamic threshold (sign-safe additive formula)
+        let energy_ratio = (neuron.energy_atp / neuron.max_atp.max(1.0)).clamp(0.01, 1.0);
+        // ATP_HUNGER_BETA = 0.5, ATP_HUNGER_MAX_OFFSET = 50.0
+        let dyn_thresh = neuron.activation_threshold + 50.0 * 0.5 * (1.0 - energy_ratio);
         
         metrics.push(SnapshotMetric {
             tick,
@@ -338,6 +357,7 @@ fn test_the_matrix_golden_master_snapshot() {
     }
 }
 
+/// Verifies distal predictive context enables firing on weak input that stays subthreshold without context.
 #[test]
 fn test_htm_predictive_state_coincidence() {
     let mut neuron = unsafe { std::mem::zeroed::<BaseNeuron>() };
@@ -395,4 +415,58 @@ fn test_htm_predictive_state_coincidence() {
     unsafe { tick_neuron_prepare_cpu(&mut neuron, env.clone(), 61); tick_neuron_spike_cpu(&mut neuron, env.clone(), 61); }
     
     assert_ne!(neuron.last_spike_tick, 61, "Neuron MUST NOT SPIKE from weak signal without predictive context");
+}
+
+/// Verifies Gate 1 single-neuron physics: subthreshold somatic leak (-60 -> -70 mV) and monotonic F-I drive response.
+#[test]
+fn test_single_neuron_fi_curve_and_somatic_leak() {
+    let mut env = default_env();
+    env.thermal_noise_scale = 0.0;
+
+    // 1. Subthreshold somatic leak toward resting potential
+    let mut leak_n = unsafe { std::mem::zeroed::<BaseNeuron>() };
+    unsafe { init_neuron(&mut leak_n, 1, NeuronType::Pyramidal, 42); }
+    leak_n.resting_voltage = -70.0;
+    leak_n.activation_threshold = -55.0;
+    leak_n.current_voltage = -60.0;
+    leak_n.leak_coeff = 1.0;
+
+    for tick in 1..=20 {
+        unsafe {
+            tick_neuron_prepare_cpu(&mut leak_n, env.clone(), tick);
+            tick_neuron_spike_cpu(&mut leak_n, env.clone(), tick);
+        }
+    }
+    assert!(leak_n.current_voltage < -65.0 && leak_n.current_voltage >= -70.5,
+        "Subthreshold somatic leak failed: expected [-70.5, -65.0), got {}", leak_n.current_voltage);
+
+    // 2. Monotonic F-I curve across current drives
+    let measure_spikes = |drive_mv: f32| -> u32 {
+        let mut n = unsafe { std::mem::zeroed::<BaseNeuron>() };
+        unsafe { init_neuron(&mut n, 2, NeuronType::Pyramidal, 42); }
+        n.resting_voltage = -70.0;
+        n.activation_threshold = -55.0;
+        n.current_voltage = -70.0;
+        n.leak_coeff = 1.0;
+        let mut spikes = 0u32;
+        for tick in 1..=200 {
+            n.energy_atp = n.max_atp;
+            n.current_voltage += drive_mv;
+            unsafe {
+                tick_neuron_prepare_cpu(&mut n, env.clone(), tick);
+                tick_neuron_spike_cpu(&mut n, env.clone(), tick);
+            }
+            if n.last_spike_tick == tick {
+                spikes += 1;
+            }
+        }
+        spikes
+    };
+
+    let s_rest = measure_spikes(0.0);
+    let s_low = measure_spikes(4.0);
+    let s_high = measure_spikes(12.0);
+    assert_eq!(s_rest, 0, "Subthreshold neuron with 0 drive must not spike");
+    assert!(s_low > s_rest, "Low supra-threshold drive must elicit spikes: low={}, rest={}", s_low, s_rest);
+    assert!(s_high > s_low, "Higher drive must increase firing rate (monotonic F-I): high={}, low={}", s_high, s_low);
 }

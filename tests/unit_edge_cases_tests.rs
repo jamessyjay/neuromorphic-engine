@@ -1,6 +1,7 @@
 use neuromorphic_engine::network::graph::NetworkGraph;
 use neuromorphic_engine::engine::ffi::{Environment, NeuronType};
 
+/// Verifies thread-safe 512-way atomic branch summation without lost updates (-70 mV + 51.2 = -18.8 mV).
 #[test]
 fn test_atomic_hammer() {
     println!("--- EXECUTING TEST 65: ATOMIC HAMMER (CUDA ATOMICS) ---");
@@ -28,12 +29,9 @@ fn test_atomic_hammer() {
     };
 
     let branch_id = 1;
-    // Set initial voltage to 0.0 for cleaner summation math
-    graph.neurons[0].branches[branch_id as usize].voltage = 10000; // pack_voltage(0.0)
     
-    // We want exactly 0.1f impact per synapse.
-    // impact = min(buffer, weight) * 40.0f * phase_multiplier(1.0)
-    // We set buffer = 0.1 / 40.0 = 0.0025f, weight = 1.0f.
+    // Connect first (initializes branch 1 at resting -70.0 mV), then preload buffers for 512-way summation
+    // impact = min(buffer, weight) * 40.0f * phase_multiplier(1.0) = 0.1f -> -70.0 + 51.2 = -18.8 mV
     for i in 1..=512 {
         graph.connect(i, 0, 1.0, branch_id, false, false);
         let s_idx = graph.synapses.len() - 1;
@@ -46,9 +44,10 @@ fn test_atomic_hammer() {
     let target_branch_v = (graph.neurons[0].branches[1].voltage as f32 / 100.0) - 100.0;
     
     println!("Target Branch 1 Voltage: {}", target_branch_v);
-    assert!((target_branch_v - 51.2).abs() < 1.5, "Atomic Hammer Failed! Expected ~51.2, got {}", target_branch_v);
+    assert!((target_branch_v - (-18.8)).abs() < 1.5, "Atomic Hammer Failed! Expected ~-18.8, got {}", target_branch_v);
 }
 
+/// Verifies chained sequence training (A -> B -> C) establishes reliable predictive state transitions.
 #[test]
 fn test_sequence_recall() {
     println!("--- EXECUTING TEST 66: SEQUENCE RECALL (PREDICTIVE CHAINS) ---");
@@ -140,6 +139,7 @@ fn test_sequence_recall() {
     println!("✅ TEST 66 PASS: Predictive Sequence Recall successful.");
 }
 
+/// Verifies perisomatic GABA_A inhibition quenches an externally induced seizure in a 9:1 E/I random network.
 #[test]
 fn test_seizure() {
     println!("--- EXECUTING TEST 67: THE SEIZURE TEST (E/I BALANCE) ---");
@@ -157,8 +157,9 @@ fn test_seizure() {
             let target = rand::RngExt::random_range(&mut rng, 0..1000);
             if target == i { continue; }
             let is_inhib = i < 100;
-            // Balance the random E/I connectivity by strengthening inhibition slightly
-            let weight = if is_inhib { -15.0 } else { 2.0 };
+            // Balance the random E/I connectivity (positive weights; sign via flags)
+            // Sub-NMDA excitatory weight (0.4 -> +16 mV) requires coincident inputs; inhibition (15.0 -> -100 mV clamp) quenches seizure
+            let weight = if is_inhib { 15.0 } else { 0.4 };
             graph.connect(i, target, weight, 0, is_inhib, false);
         }
     }
@@ -202,6 +203,7 @@ fn test_seizure() {
     println!("✅ TEST 67 PASS: Network successfully regulated seizure activity.");
 }
 
+/// Verifies myelinated and unmyelinated axons with staggered launch ticks arrive and sum coincidentally.
 #[test]
 fn test_signal_race_condition() {
     println!("--- EXECUTING TEST 68: SIGNAL RACE CONDITION (AXON DELAY JITTER) ---");
@@ -249,6 +251,7 @@ fn test_signal_race_condition() {
     println!("✅ TEST 68 PASS: Signal race condition handled perfectly.");
 }
 
+/// Verifies microglia pruning and neurogenesis remain bounded without topology collapse or explosion over 2,000 ticks.
 #[test]
 fn test_metabolic_darwinism() {
     println!("--- EXECUTING TEST 69: METABOLIC DARWINISM (TOPOLOGY STABILITY) ---");
@@ -301,6 +304,7 @@ fn test_metabolic_darwinism() {
     println!("✅ TEST 69 PASS: Network topology remained stable under neurogenesis/pruning.");
 }
 
+/// Verifies inhibitory synapses keep positive weights (Dale's Law) while maintaining stable hyperactive regulation.
 #[test]
 fn test_inhibitory_stdp() {
     println!("--- EXECUTING TEST 70: INHIBITORY STDP ---");
@@ -326,6 +330,7 @@ fn test_inhibitory_stdp() {
     };
     
     for tick in 1..=100 {
+        graph.neurons[0].energy_atp = graph.neurons[0].max_atp;
         graph.neurons[0].current_voltage = 100.0; // P is hyperactive
         if tick % 5 == 0 {
             graph.neurons[1].current_voltage = 100.0; // I tries to calm it down
@@ -340,6 +345,7 @@ fn test_inhibitory_stdp() {
     println!("✅ TEST 70 PASS: Inhibitory STDP is responsive.");
 }
 
+/// Verifies a 3-neuron recurrent excitatory loop with 5-tick axonal delays sustains reverberating activity.
 #[test]
 fn test_reverberating_circuit() {
     println!("--- EXECUTING TEST 71: REVERBERATING CIRCUIT (AXONAL DELAYS) ---");

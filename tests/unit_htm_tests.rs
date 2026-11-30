@@ -19,6 +19,7 @@ fn pack_voltage(v: f32) -> u16 {
     ((v + 100.0) * 100.0).clamp(0.0, 65535.0) as u16
 }
 
+/// Verifies sequential Pattern 1 -> Pattern 2 firing teaches distal prediction after natural ATP recovery.
 #[test]
 fn test_sequence_learning() {
     let mut graph = NetworkGraph::new();
@@ -62,21 +63,25 @@ fn test_sequence_learning() {
         graph.tick(base_tick + 3, env.clone());
     }
     
+    // Allow natural metabolic recovery between training and recall
+    for t in 94..200 {
+        graph.tick(t, env.clone());
+    }
+
     // Reset voltages and states
     for n in &mut graph.neurons {
         n.current_voltage = n.resting_voltage;
         n.status_flags = 0;
         n.predictive_ticks = 0;
         n.branches[4].voltage = pack_voltage(0.0);
+        n.branches[4].refractory_timer = 0;
     }
     
     // 11th time: only Pattern 1 fires
     graph.neurons[0].current_voltage = 50.0;
-    graph.tick(200, env.clone());
-    graph.tick(201, env.clone()); // Delivery
-    graph.tick(202, env.clone()); // Summation
-    graph.tick(203, env.clone()); // Evaluation & Predictive set
-    graph.tick(204, env.clone());
+    for t in 200..=207 {
+        graph.tick(t, env.clone());
+    }
     
     // Assert Pattern 2 neurons enter Predictive State
     let mut predictive_count = 0;
@@ -90,6 +95,7 @@ fn test_sequence_learning() {
     assert!(predictive_count > 0, "At least some neurons in Pattern 2 should be in FLAG_IS_PREDICTIVE state");
 }
 
+/// Verifies predictive minicolumn winner suppresses non-winning neighbors via O(1) lateral inhibition.
 #[test]
 fn test_wta_bulletin_board_o1() {
     let mut graph = NetworkGraph::new();
@@ -135,6 +141,7 @@ fn test_wta_bulletin_board_o1() {
     }
 }
 
+/// Verifies unpredicted suprathreshold feedforward input causes full minicolumn surprise bursting (all 20 spike).
 #[test]
 fn test_column_bursting() {
     let mut graph = NetworkGraph::new();
@@ -151,8 +158,8 @@ fn test_column_bursting() {
     // Provide a totally new stimulus (feedforward to all neurons in minicolumn)
     // No neuron is in predictive state.
     for i in 0..20 {
-        // Just enough voltage to be at activation_threshold, triggering burst
-        graph.neurons[i as usize].current_voltage = graph.neurons[i as usize].activation_threshold + 1.0;
+        // Suprathreshold feedforward input above [-1.25, +1.25) thermal noise to trigger burst
+        graph.neurons[i as usize].current_voltage = graph.neurons[i as usize].activation_threshold + 2.5;
     }
     
     graph.tick(1, env.clone());

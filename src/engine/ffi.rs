@@ -88,7 +88,7 @@ pub struct Synapse {
     pub last_activation_tick: u32,
     pub ticks_below_threshold: u32,
     pub ticks_until_delivery: u8,
-    pub flags: u8, // Bits 0-3: branch_id, Bit 4: is_inhibitory, Bit 5: is_myelinated
+    pub flags: u8, // Bits 0-3: branch_id, Bit 4: is_inhibitory, Bit 5: is_myelinated, Bit 6: is_photoreceptor
     pub _padding: [u8; 2],
 }
 
@@ -152,9 +152,12 @@ extern "C" {
 mod ffi_tests {
     use super::*;
 
+    /// Verifies exact FFI struct sizes and alignment shared with CUDA kernels (specs/14).
     #[test]
     fn test_memory_alignment() {
         assert_eq!(std::mem::size_of::<Compartment>(), 8, "Compartment must be exactly 8 bytes");
         assert_eq!(std::mem::size_of::<BaseNeuron>(), 256, "BaseNeuron must be exactly 256 bytes");
+        assert_eq!(std::mem::align_of::<BaseNeuron>(), 64, "BaseNeuron must be aligned to 64 bytes");
+        assert_eq!(std::mem::size_of::<Synapse>(), 28, "Synapse must be exactly 28 bytes");
     }
 }

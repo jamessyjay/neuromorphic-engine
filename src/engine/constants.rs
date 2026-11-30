@@ -404,3 +404,21 @@ pub const BRANCH_MASK_APICAL: u32 = 0xF000;   // Branches 12-15
 // WTA Flags (status_flags)
 pub const FLAG_IS_INHIBITED: u32 = 1 << 0;
 pub const FLAG_IS_PREDICTIVE: u32 = 1 << 1;
+
+// --- Phase 1 Parity Constants (SYNCHRONIZED WITH base_neuron.h) ---
+/// Minimum safe ATP energy ratio floor used in dynamic threshold hunger scaling
+pub const MIN_ATP_RATIO: f32 = 0.01;
+/// ATP hunger sensitivity multiplier (mV/ATP% scaling factor)
+pub const ATP_HUNGER_BETA: f32 = 0.5;
+/// Maximum additive threshold offset scale (mV) under complete ATP depletion
+pub const ATP_HUNGER_MAX_OFFSET: f32 = 50.0;
+/// Maximum dynamic threshold increase (mV) at zero ATP (`ATP_HUNGER_MAX_OFFSET * ATP_HUNGER_BETA`)
+pub const ATP_HUNGER_MAX_RISE: f32 = ATP_HUNGER_MAX_OFFSET * ATP_HUNGER_BETA;
+/// Baseline spike threshold (mV) for cortical Pyramidal neurons
+pub const PYRAMIDAL_THRESHOLD: f32 = -52.0;
+/// Number of proximal feedforward dendritic branches (indices 0..4)
+pub const PROXIMAL_BRANCH_COUNT: u8 = 4;
+/// Dedicated column ID isolating MNIST classifier output neurons from processing WTA
+pub const MNIST_OUTPUT_COLUMN_ID: u16 = 10;
+/// Bitmask extracting the 4-bit target branch ID (0..15) from Synapse::flags
+pub const SYNAPSE_BRANCH_MASK: u8 = 0x0F;

@@ -26,6 +26,7 @@ fn unpack_voltage(v: u16) -> f32 {
     (v as f32 / 100.0) - 100.0
 }
 
+/// Verifies repeated weak basal inputs depolarize the soma strongly across ticks (spatial summation).
 #[test]
 fn test_spatial_summation_basal() {
     let mut graph = NetworkGraph::new();
@@ -44,6 +45,7 @@ fn test_spatial_summation_basal() {
     };
     
     let initial_voltage = graph.neurons[id as usize].current_voltage;
+    let mut peak_voltage = initial_voltage;
     
     for tick in 1..=10 {
         // Send a weak signal to branch 1
@@ -51,16 +53,18 @@ fn test_spatial_summation_basal() {
         graph.neurons[id as usize].branches[1].voltage = pack_voltage(current_branch_v + 10.0);
         
         graph.tick(tick, env.clone()); println!("Tick {}: V={}", tick, graph.neurons[id as usize].current_voltage);
+        peak_voltage = peak_voltage.max(graph.neurons[id as usize].current_voltage);
     }
     
     let final_voltage = graph.neurons[id as usize].current_voltage;
-    println!("initial: {}, final: {}", initial_voltage, final_voltage);
+    println!("initial: {}, peak: {}, final: {}", initial_voltage, peak_voltage, final_voltage);
     
-    // We expect the final voltage to be higher than initial, but note that the current_voltage
-    // might also have passive leaks. The main thing is to ensure summation occurred.
-    assert!(final_voltage > initial_voltage - 1.0, "Soma voltage should reflect spatial summation and resist heavy leak. Final: {}, Initial: {}", final_voltage, initial_voltage);
+    // Basal summation should strongly depolarize soma (and may even cross spike threshold, entering refractory recovery).
+    assert!(peak_voltage > initial_voltage + 10.0, "Soma should strongly depolarize via basal summation: peak={}, initial={}", peak_voltage, initial_voltage);
+    assert!(final_voltage > initial_voltage - 1.0 || graph.neurons[id as usize].last_spike_tick > 0, "Soma voltage should reflect spatial summation (or spike). Final: {}, Initial: {}", final_voltage, initial_voltage);
 }
 
+/// Verifies proximal branch crossing nmda_threshold triggers sign-correct massive somatic depolarization (B1).
 #[test]
 fn test_nmda_spike_trigger() {
     let mut graph = NetworkGraph::new();
@@ -87,6 +91,7 @@ fn test_nmda_spike_trigger() {
     assert!(graph.neurons[id as usize].current_voltage > initial_voltage + 50.0, "NMDA spike should inject massive voltage into soma");
 }
 
+/// Verifies voltage on one dendritic branch does not bleed laterally into neighboring inactive branches.
 #[test]
 fn test_branch_isolation() {
     let mut graph = NetworkGraph::new();
@@ -120,6 +125,7 @@ fn test_branch_isolation() {
     assert!((v2 - (-70.0)).abs() < 0.1, "Branch 2 should remain isolated from Branch 1");
 }
 
+/// Verifies trunk branches expend extra metabolic ATP during passive dendritic conduction compared to tuft branches.
 #[test]
 fn test_trunk_vs_tuft_penalty() {
     let mut graph_trunk = NetworkGraph::new();
@@ -166,6 +172,7 @@ fn test_trunk_vs_tuft_penalty() {
     assert!(atp_trunk < atp_tuft, "Trunk should consume more ATP than Tuft");
 }
 
+/// Verifies dendritic branch enters a 3-tick refractory cooldown after an NMDA spike.
 #[test]
 fn test_branch_refractory_period() {
     let mut graph = NetworkGraph::new();
@@ -195,6 +202,7 @@ fn test_branch_refractory_period() {
     assert_eq!(graph.neurons[id as usize].branches[1].refractory_timer, 2);
 }
 
+/// Verifies sub-NMDA branch depolarization transfers a small passive leak current to the soma.
 #[test]
 fn test_passive_leak_diffusion() {
     let mut graph = NetworkGraph::new();
@@ -228,6 +236,7 @@ fn test_passive_leak_diffusion() {
     assert!(soma_v > -70.0, "Soma should receive a small passive leak charge");
 }
 
+/// Verifies distal branches (4..15) induce predictive state while proximal branches (0..3) drive somatic spikes.
 #[test]
 fn test_dendritic_role_separation() {
     let mut graph = NetworkGraph::new();
