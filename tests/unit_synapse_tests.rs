@@ -112,12 +112,7 @@ fn test_synaptic_scaling() {
         source_id: src,
         target_id: tgt,
         weight: 2.5,
-        neurotransmitter_buffer: 0.0,
-        last_activation_tick: 0,
-        ticks_below_threshold: 0,
-        ticks_until_delivery: 0,
-        flags: 0, 
-        _padding: [0; 2],
+        ..Default::default()
     };
     graph.synapses.push(synapse);
     
@@ -143,11 +138,8 @@ fn test_reliability_fade() {
         target_id: tgt,
         weight: 0.1, // < 0.5 THRESHOLD
         neurotransmitter_buffer: 50.0, // Pre-load buffer
-        last_activation_tick: 0,
-        ticks_below_threshold: 0,
         ticks_until_delivery: 1, 
-        flags: 0, 
-        _padding: [0; 2],
+        ..Default::default()
     };
     graph.synapses.push(synapse);
     

@@ -6,6 +6,9 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <math.h>
+#ifdef __cplusplus
+#include <cstddef>
+#endif
 
 // Cross-platform mock macros for CPU execution on macOS
 #ifndef USE_CUDA
@@ -29,6 +32,7 @@ extern "C" {
 
 // Physical Constants (From specs/02_neuron_spec.md & 07_network_and_limits.md)
 #define MAX_U16_FLOAT 65535.0f
+#define MAX_I16_FLOAT 32767.0f // Maximum positive int16_t value for fixed-point Q-format bounds
 #define VOLTAGE_SHIFT 100.0f
 #define VOLTAGE_SCALE 100.0f
 #define PACKED_VOLTAGE_MAX_SHIFTED (MAX_U16_FLOAT / VOLTAGE_SCALE) // Max shifted mV encodable in uint16_t
@@ -40,9 +44,9 @@ extern "C" {
 #define VOLTAGE_MIN_CLAMP -100.0f // Lower voltage saturation clamp (mV)
 #define VOLTAGE_MAX_CLAMP 150.0f  // Upper voltage saturation clamp (mV)
 
-// Metabolic parameters (Phase 40)
-#define ATP_RECOVERY_RATE 1.5f // B9: Realistic recovery (~35-50 ms/spike) so bursts deplete ATP (specs/14)
-#define ATP_SPIKE_COST 25.0f
+// Metabolic parameters (Phase 40 & Phase 2 4-Term ATP Budget)
+#define ATP_RECOVERY_RATE 0.75f // Calibrated mitochondrial ATP recovery so >=30 Hz bursts enter K_ATP/AMPK stress
+#define ATP_SPIKE_COST 8.0f // Somatic action potential ATP cost (~16% cortical budget at 10 Hz)
 #define GLUCOSE_CONVERSION_RATE 0.2f
 #define MIN_GLUCOSE_LEVEL 0.1f
 #define GLUCOSE_CONVERT_ATP_RATIO 0.5f
@@ -51,7 +55,10 @@ extern "C" {
 #define DEFAULT_MAX_ATP 100.0f // Mean initial ATP capacity (Spec 11)
 #define ATP_RECOVERY_HALF_SCALE 0.5f // Asymptotic recovery denominator fraction of max_atp
 #define HYPOXIA_PENALTY_BASE 0.5f // Baseline oxygen cutoff for hypoxic ATP drain
-#define ACTIVE_PROCESSING_ATP_COST 0.1f // Per-spike proxy ATP drain for incoming synaptic load
+#define ATP_WEIGHT_MAINT_COEFF 0.004f // Per-tick ATP maintenance drain per unit incoming synaptic weight
+#define ATP_TX_COST_COEFF 0.6f // Postsynaptic ATP cost per unit effective synaptic signal delivered
+#define ATP_LLTP_COST_COEFF 2.0f // Protein-synthesis ATP cost per unit |w_trans| flushed on L-LTP consolidation
+#define ATP_FLOOR_CLAMP 0.0f // Non-negative lower floor for atomic synaptic ATP deductions
 #define GRACE_PERIOD_DRAIN_DIVISOR 5.0f // Startup grace-period passive ATP drain divisor
 #define METABOLIC_SHUTDOWN_ENTER_ATP 15.0f // ATP floor entering metabolic shutdown hysteresis
 #define METABOLIC_SHUTDOWN_EXIT_ATP 40.0f // ATP recovery ceiling exiting metabolic shutdown
@@ -62,7 +69,7 @@ extern "C" {
 #define VOLTAGE_DECAY_RATE 0.1f // Membrane leak
 #define MIN_LEAK_COEFF 0.1f // Minimum per-neuron leak multiplier floor
 #define MAX_SOMATIC_LEAK_RATE 0.5f // Upper cap on per-tick subthreshold leak
-#define BASELINE_LEAK_RATE 0.0025f
+#define BASELINE_LEAK_RATE 0.015f // Basal Na+/K+ somatic maintenance ATP drain per tick
 #define CALCIUM_SPIKE_GAIN 5.0f
 #define FATAL_CALCIUM_LEVEL 1000.0f
 #define MAX_SYNAPSE_WEIGHT 50.0f
@@ -92,12 +99,13 @@ extern "C" {
 #define BRANCH_TYPE_TUFT 3 // Apical tuft contextual compartment
 #define DEFAULT_NMDA_THRESHOLD -50.0f // Default dendritic NMDA threshold (20 mV above rest)
 #define COMPARTMENT_TRACE_BIT_SHIFT 16u // Bit offset of local_trace inside 32-bit word at nmda_threshold
+#define COMPARTMENT_INH_TRACE_BIT_SHIFT 24u // Bit offset of local_inh_trace inside 32-bit word at nmda_threshold
 #define COMPARTMENT_TRACE_BYTE_MASK 0xFFu // Byte mask for local_trace in 32-bit CAS update
 
 // Metabolic & Homeostatic Constants
 #define METABOLIC_FLOOR 0.6f
 #define EMERGENCY_ATP_SILENCE 20.0f
-#define STDP_LEARNING_RATE 3.0f
+#define STDP_LEARNING_RATE 3.3f // Calibrated STDP gain so 1x natural LTP clears Q4.11 cache threshold cleanly
 #define VESICLES_PER_SPIKE 1.0f
 #define AGING_WEAR_INC 0.0005f // B12: Spike-driven fatigue increment (~2k spikes to sleep threshold)
 #define RECEPTOR_SCALE_CONSTANT 40.0f
@@ -109,7 +117,14 @@ extern "C" {
 #define HOMEOSTATIC_RECOVERY 0.1f
 
 #define LOW_ATP_LEAK_MULTIPLIER 1.1f
-#define ATP_STRESS_THRESHOLD 30.0f
+#define ATP_STRESS_THRESHOLD 35.0f // ATP threshold below which K_ATP brake & AMPK stress activate
+#define KATP_REVERSAL_MV -80.0f // Potassium reversal potential E_K (mV) for K_ATP hyperpolarizing brake
+#define KATP_G_MAX 0.4f // Peak dimensionless K_ATP conductance step (< 1.0 prevents Euler overshoot past E_K)
+#define SFA_DECAY 0.9950125f // exp(-1/200) per-tick decay for 200 ms spike-frequency adaptation time constant
+#define SFA_SPIKE_JUMP 1.0f // Adaptation current increment (adaptation_w) added on each somatic spike
+#define SFA_VOLTAGE_COUPLING 0.1f // Dimensionless somatic step coupling applying -adaptation_w
+#define EMA_RATE_DECAY 0.998002f // exp(-1/500) per-tick decay for 500 ms EMA firing rate (tau = 500 ms)
+#define SECONDS_TO_MS_F 1000.0f // Milliseconds per second converting per-tick spike indicator to Hz
 // MMN v1.1: Hunger sensitivity. Controls how much the activation threshold increases when ATP is low.
 #define ATP_HUNGER_BETA 0.5f
 #define ATP_HUNGER_MAX_OFFSET 50.0f // B11: Max additive threshold rise scale under low ATP
@@ -144,17 +159,23 @@ extern "C" {
 #define STDP_TAU_PLUS 20.0f
 #define STDP_TAU_MINUS 20.0f
 #define STDP_A_PLUS 0.005f
-#define STDP_A_MINUS 0.007f
+#define STDP_A_MINUS 0.0105f // Calibrated LTD amplitude so sub-NMDA acausal depression clears Q4.11 cache threshold
+#define STDP_LTD_TO_LTP_RATIO (STDP_A_MINUS / STDP_A_PLUS) // Ratio scaling LTD eligibility relative to LTP unit eligibility
 #define STDP_DECAY 0.99f
 #define STDP_TRACE_DECAY 0.9512294f // B8: exp(-1/20) matching STDP_TAU_PLUS = 20 ms
 #define BRANCH_TRACE_DECAY 0.92f // B5: Per-tick dendritic local_trace decay (~12 ms window, specs/14)
+#define BRANCH_INH_TRACE_DECAY 0.85f // Per-tick decay of branch-local GABA inhibition trace (Mikulasch 2022)
+#define BRANCH_GABA_GAMMA_INH 1.0f // Branch-local GABA suppression gain on excitatory STDP (Mikulasch 2022)
+#define ISTDP_TARGET_RATE_HZ 10.0f // Homeostatic target firing rate f* (Hz) for Vogels/Massey inhibitory STDP
+#define ISTDP_LEARNING_RATE 0.02f // Baseline learning rate for homeostatic inhibitory STDP weight adaptation
+#define ISTDP_MAX_RATE_ERROR 5.0f // Upper clamp on normalized rate error preventing burst iSTDP jumps
 #define LOCAL_TRACE_MAX 255 // Max quantized dendritic STDP trace (NMDA spike)
 #define LOCAL_TRACE_MAX_F 255.0f // Float divisor for normalizing dendritic local_trace
 #define SUB_NMDA_TRACE_MAX 128.0f // Cap for sub-NMDA EPSP/depolarization traces
 #define SUB_NMDA_DEPOL_SPAN 20.0f // Depolarization window (mV) mapped to 0..128 trace
 #define SUB_NMDA_TRACE_PER_MV (SUB_NMDA_TRACE_MAX / SUB_NMDA_DEPOL_SPAN) // Trace units per mV above branch rest
 #define EPSP_TRACE_MIN 16.0f // Minimum local_trace floor recorded on EPSP delivery
-#define EPSP_TRACE_SCALE 3.2f // Voltage-to-trace scale factor for sub-NMDA EPSPs
+#define EPSP_TRACE_SCALE 11.0f // Voltage-to-trace scale mapping sub-NMDA EPSPs (~12 mV) to 128 trace ceiling
 #define MAX_PERISOMATIC_SHUNT_MV 30.0f // Cap on perisomatic GABA_A shunting step (mV)
 #define STDP_BASE_LTP_GAIN (STDP_LEARNING_RATE * STDP_A_PLUS) // Baseline LTP scaling factor before env/dopamine modulation
 #define STDP_BASE_LTD_GAIN (STDP_LEARNING_RATE * STDP_A_MINUS) // Baseline LTD scaling factor before env/dopamine modulation
@@ -187,7 +208,6 @@ extern "C" {
 // Background Services Constants
 #define ASTROCYTE_CLEAN_THRESHOLD 50.0f
 #define ASTROCYTE_CLEAN_AMOUNT 10.0f
-#define ASTROCYTE_ATP_SUPPLY 10.0f
 #define MIN_SYNAPSES_PER_NEURON 3
 #define PRUNING_THRESHOLD 0.25f
 #define PRUNING_MIN_INACTIVE_TICKS 100 // Silence ticks required before weak synapse pruning
@@ -220,6 +240,34 @@ extern "C" {
 #define SYNAPSE_FLAG_INHIBITORY 0x10 // Synapse::flags bit 4: inhibitory GABAergic synapse
 #define SYNAPSE_FLAG_MYELINATED 0x20 // Synapse::flags bit 5: myelinated fast delivery
 #define SYNAPSE_FLAG_PHOTORECEPTOR 0x40 // Synapse::flags bit 6: tonic photoreceptor synapse
+
+// Phase 2 Fixed-Point, Eligibility, Malkin & Layout Defaults
+#define ELIGIBILITY_Q12_SCALE 4096.0f // Q3.12 fixed-point scale for Synapse::eligibility_q12
+#define SYNAPTIC_CACHE_Q11_SCALE 2048.0f // Q4.11 fixed-point scale for Synapse::synaptic_cache_q11
+#define ENERGY_BUDGET_Q8_SCALE 256.0f // Q8.8 fixed-point scale for Synapse::energy_budget_q8
+#define DEFAULT_ENERGY_BUDGET 2.0f // Default per-synapse ATP energy budget E_0 (Malkin et al. 2026)
+#define DEFAULT_ENERGY_BUDGET_Q8 512u // Default Q8.8 synaptic energy budget (2.0 * 256)
+#define DEFAULT_PHASE_FREQ 1 // Default internal_phase stride per tick
+#define ELIGIBILITY_DECAY_250MS 0.996008f // exp(-1/250) per-tick decay for 250 ms three-factor eligibility trace
+#define ELIGIBILITY_Q12_MIN_F -8.0f // Minimum Q3.12 representable eligibility trace preventing i16 underflow
+#define ELIGIBILITY_Q12_MAX_F (MAX_I16_FLOAT / ELIGIBILITY_Q12_SCALE) // Maximum Q3.12 representable eligibility trace
+#define ELIGIBILITY_TAIL_DECAY_TICKS 250u // Tick modulus nudging sub-quantization Q3.12 eligibility tail toward zero
+#define CACHE_DECAY 0.999f // Per-tick decay of unconsolidated transient E-LTP synaptic cache (van Rossum 2023)
+#define CACHE_CONSOLIDATION_THRESH 0.00095f // Consolidation threshold |w_trans| (>= 2 Q4.11 LSBs) gating L-LTP flush
+#define SYNAPTIC_CACHE_Q11_MIN_F -16.0f // Minimum Q4.11 representable synaptic cache preventing i16 underflow
+#define SYNAPTIC_CACHE_Q11_MAX_F (MAX_I16_FLOAT / SYNAPTIC_CACHE_Q11_SCALE) // Maximum Q4.11 representable synaptic cache
+#define CACHE_TAIL_DECAY_TICKS 1000u // Tick modulus nudging sub-quantization Q4.11 cache tail toward zero
+#define AMPK_ATP_GATE_RATIO 0.35f // Minimum ATP/max_atp ratio (> 35%) required by AMPK/mTOR L-LTP consolidation gate
+#define MALKIN_BASE_ENERGY DEFAULT_ENERGY_BUDGET // Default energy budget E_0 above which synaptic release is deterministic
+#define MALKIN_RELIABILITY_K 1.0f // Quartic odds coefficient k_E in p(E_ij) = b/(1+b) (Malkin 2026 Eq. 13)
+#define MALKIN_RELIABILITY_POWER 4.0f // Quartic energy-to-odds exponent in Malkin quantal release law
+#define MALKIN_ALPHA_META 0.5f // Metaplasticity stiffness slope protecting high-budget synapses above E_0
+#define MALKIN_REALLOC_GAIN 5.0f // Plasticity-driven energy budget reallocation gain m (Malkin 2026 Eq. 29)
+#define MALKIN_WEIGHT_EPS 0.1f // Denominator floor epsilon preventing division blow-up in Malkin reallocation
+#define MALKIN_POWER_EXP 2.5f // Exponent 5/2 in Malkin energy-budget reallocation law
+#define MALKIN_INV_EXP 0.4f // Inverse exponent 2/5 in Malkin energy-budget reallocation law
+#define PCG_SYNAPSE_SALT 0x9E3779B9u // Golden-ratio hash salt decorrelating per-synapse stateless PCG32 rolls
+#define ENERGY_BUDGET_Q8_MAX_F (MAX_U16_FLOAT / ENERGY_BUDGET_Q8_SCALE) // Upper Q8.8 clamp before u16 pack
 
 // Structural Defaults
 #define DEFAULT_VOLTAGE_VAR 2.0f
@@ -298,7 +346,7 @@ typedef struct {
     uint16_t voltage;         // 2 bytes: Fixed-point (-100 to +100 mV)
     uint16_t nmda_threshold;  // 2 bytes: Fixed-point
     uint8_t local_trace;      // 1 byte: Dendritic STDP trace
-    uint8_t _pad;             // 1 byte: Align to 8 bytes total
+    uint8_t local_inh_trace;  // 1 byte: Branch-local GABA inhibition trace (0..255)
 } Compartment;
 
 typedef struct alignas(64) {
@@ -320,7 +368,11 @@ typedef struct alignas(64) {
     float spike_trace;
     float external_input;
     
-    uint8_t _pad_block1[28];
+    float adaptation_w;       // Spike-frequency adaptation (SFA) hyperpolarizing current
+    float ema_firing_rate;    // Exponential moving average firing rate (tau = 500 ms)
+    float total_in_weight;    // Sum of incoming non-tombstone synaptic weights
+    float threshold_offset;   // Additive homeostatic/metabolic threshold offset (mV)
+    uint8_t _pad_block1[12];
     
     // --- Block 2 (64-127 bytes): Biochemistry and Reference Frames ---
     float energy_ATP;
@@ -342,7 +394,9 @@ typedef struct alignas(64) {
     uint32_t last_spike_tick;
     
     uint8_t axonal_delay;
-    uint8_t _pad_block2[11];
+    uint8_t phase_freq;       // Internal phase oscillator stride per tick (must precede astrocyte_id for alignment)
+    uint16_t astrocyte_id;    // 3D astrocyte lattice tile index (0..63)
+    uint8_t _pad_block2[8];
     uint32_t active_branches_mask;
     
     // --- Blocks 3-4 (128-255 bytes): Expanded Dendritic Array ---
@@ -353,7 +407,7 @@ typedef struct alignas(64) {
 static inline __device__ __host__ float compute_dynamic_threshold(const BaseNeuron* n) {
     float safe_max = fmaxf(1.0f, n->max_atp);
     float energy_ratio = fminf(1.0f, fmaxf(MIN_ATP_RATIO, n->energy_ATP / safe_max));
-    return n->activation_threshold + ATP_HUNGER_MAX_RISE * (1.0f - energy_ratio);
+    return n->activation_threshold + n->threshold_offset + ATP_HUNGER_MAX_RISE * (1.0f - energy_ratio);
 }
 
 // Environment Singleton Representation
@@ -368,18 +422,40 @@ typedef struct {
     float thermal_noise_scale;                
 } Environment;
 
-// Synaptic buffer representation (Packed: 24 bytes)
+// Synaptic buffer representation (Packed: 28 bytes)
 typedef struct {
     uint32_t source_id;
     uint32_t target_id;
     float weight;
     float neurotransmitter_buffer;
     uint32_t last_activation_tick;
-    uint32_t ticks_below_threshold;
+    int16_t eligibility_q12;  // Three-factor eligibility trace e_ij in Q3.12 (scale 4096)
+    int16_t synaptic_cache_q11; // Transient E-LTP synaptic cache w_trans in Q4.11 (scale 2048)
+    uint16_t energy_budget_q8; // Synaptic ATP energy budget E_ij in Q8.8 (scale 256, default 512)
     uint8_t ticks_until_delivery;
     uint8_t flags; // Bits 0-3: branch_id, Bit 4: is_inhibitory, Bit 5: is_myelinated, Bit 6: is_photoreceptor
-    uint8_t _padding[2];
 } Synapse;
+
+#ifdef __cplusplus
+static_assert(sizeof(Compartment) == 8, "Compartment must be exactly 8 bytes");
+static_assert(offsetof(Compartment, local_inh_trace) == 7, "Compartment::local_inh_trace must be at offset 7");
+static_assert(sizeof(BaseNeuron) == 256, "BaseNeuron must be exactly 256 bytes");
+static_assert(alignof(BaseNeuron) == 64, "BaseNeuron must be aligned to 64 bytes");
+static_assert(offsetof(BaseNeuron, adaptation_w) == 36, "BaseNeuron::adaptation_w must be at offset 36");
+static_assert(offsetof(BaseNeuron, ema_firing_rate) == 40, "BaseNeuron::ema_firing_rate must be at offset 40");
+static_assert(offsetof(BaseNeuron, total_in_weight) == 44, "BaseNeuron::total_in_weight must be at offset 44");
+static_assert(offsetof(BaseNeuron, threshold_offset) == 48, "BaseNeuron::threshold_offset must be at offset 48");
+static_assert(offsetof(BaseNeuron, phase_freq) == 113, "BaseNeuron::phase_freq must be at offset 113");
+static_assert(offsetof(BaseNeuron, astrocyte_id) == 114, "BaseNeuron::astrocyte_id must be at offset 114");
+static_assert(offsetof(BaseNeuron, active_branches_mask) == 124, "BaseNeuron::active_branches_mask must be at offset 124");
+static_assert(offsetof(BaseNeuron, branches) == 128, "BaseNeuron::branches must be at offset 128");
+static_assert(sizeof(Synapse) == 28, "Synapse must be exactly 28 bytes");
+static_assert(offsetof(Synapse, eligibility_q12) == 20, "Synapse::eligibility_q12 must be at offset 20");
+static_assert(offsetof(Synapse, synaptic_cache_q11) == 22, "Synapse::synaptic_cache_q11 must be at offset 22");
+static_assert(offsetof(Synapse, energy_budget_q8) == 24, "Synapse::energy_budget_q8 must be at offset 24");
+static_assert(offsetof(Synapse, ticks_until_delivery) == 26, "Synapse::ticks_until_delivery must be at offset 26");
+static_assert(offsetof(Synapse, flags) == 27, "Synapse::flags must be at offset 27");
+#endif
 
 // Orchestrator Function declarations
 void launch_tick_neurons(BaseNeuron* neurons, int count, Synapse* synapses, int syn_count, Environment env, uint32_t current_tick);

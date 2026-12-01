@@ -6,6 +6,37 @@ use std::collections::HashMap;
 use sha2::{Sha256, Digest};
 use rayon::prelude::*; // For massive parallelism over CPU
 
+/// 4x4x4 3D diffusive astrocyte lattice partitioning spatial ATP supply (Virkar et al. 2016).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AstrocyteGrid {
+    /// Per-tile glycogen/ATP reserve pools flattened across 64 tiles (4x4x4).
+    pub pools: Vec<f32>,
+    /// Inter-astrocyte 6-neighbor Laplacian diffusion coefficient D_G (< 1/6 for 3D stability).
+    pub d_g: f32,
+    /// Astrocyte-to-neuron lactate/ATP exchange rate D_S.
+    pub d_s: f32,
+    /// Capillary ATP supply rate scaled by global oxygen and glucose.
+    pub supply_rate: f32,
+}
+
+impl AstrocyteGrid {
+    /// Creates a uniform 4x4x4 astrocyte lattice initialized at ASTROCYTE_INIT_POOL.
+    pub fn new() -> Self {
+        Self {
+            pools: vec![ASTROCYTE_INIT_POOL; ASTROCYTE_GRID_TILES],
+            d_g: ASTROCYTE_DEFAULT_DG,
+            d_s: ASTROCYTE_DEFAULT_DS,
+            supply_rate: ASTROCYTE_DEFAULT_SUPPLY_RATE,
+        }
+    }
+}
+
+impl Default for AstrocyteGrid {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct NetworkGraph {
     pub neurons: Vec<BaseNeuron>,
@@ -16,6 +47,8 @@ pub struct NetworkGraph {
     pub outgoing_counts: Vec<u32>,
     pub output_layer_start: Option<usize>,
     pub output_layer_end: Option<usize>,
+    /// 3D diffusive 4x4x4 astrocyte lattice managing spatial metabolic reserves.
+    pub astrocyte_grid: AstrocyteGrid,
 }
 
 impl Default for NetworkGraph {
@@ -33,7 +66,18 @@ impl NetworkGraph {
             outgoing_counts: Vec::new(),
             output_layer_start: None,
             output_layer_end: None,
+            astrocyte_grid: AstrocyteGrid::new(),
         }
+    }
+
+    /// Maps 16-bit 3D world coordinates into flattened 4x4x4 astrocyte tile index (0..63).
+    #[inline]
+    pub fn astrocyte_id_for_coords(x: u16, y: u16, z: u16) -> u16 {
+        let max_idx = (ASTROCYTE_GRID_DIM - 1) as u16;
+        let tx = (x >> ASTROCYTE_COORD_SHIFT).min(max_idx);
+        let ty = (y >> ASTROCYTE_COORD_SHIFT).min(max_idx);
+        let tz = (z >> ASTROCYTE_COORD_SHIFT).min(max_idx);
+        tx * (ASTROCYTE_GRID_STRIDE_X as u16) + ty * (ASTROCYTE_GRID_DIM as u16) + tz
     }
 
     pub fn optimize_memory_layout(&mut self) {
@@ -81,6 +125,7 @@ impl NetworkGraph {
                 n.calcium_level = 0.0;
             }
         }
+        self.sync_total_in_weights();
         println!("  -> Neurons fully recovered.");
     }
 
@@ -212,20 +257,19 @@ impl NetworkGraph {
             layer_id: 0,
             status_flags: 0,
             external_input: 0.0,
-            _pad_block1: [0; 28],
+            adaptation_w: 0.0,
+            ema_firing_rate: 0.0,
+            total_in_weight: 0.0,
+            threshold_offset: 0.0,
+            _pad_block1: [0; 12],
             ref_coord_x: 0.0,
             ref_coord_y: 0.0,
             axonal_delay: 2, // Will be overridden by init_neuron C++ call later if using CUDA
-            _pad_block2: [0; 11],
+            phase_freq: crate::engine::constants::DEFAULT_PHASE_FREQ,
+            astrocyte_id: 0,
+            _pad_block2: [0; 8],
             active_branches_mask: 0,
-            branches: [crate::engine::ffi::Compartment {
-                branch_type: 0,
-                refractory_timer: 0,
-                voltage: 0,
-                nmda_threshold: 0,
-                local_trace: 0,
-                _pad: 0,
-            }; 16],
+            branches: [crate::engine::ffi::Compartment::default(); crate::engine::constants::NUM_BRANCHES],
         };
         
         // Let C++ engine initialize the neuron biology exactly per Spec 05 & 11
@@ -234,7 +278,9 @@ impl NetworkGraph {
         unsafe {
             init_neuron(&mut neuron, id, type_, seed);
         }
-        
+        // Assign spatial astrocyte tile after init_neuron sets final Gaussian coordinates.
+        neuron.astrocyte_id = Self::astrocyte_id_for_coords(neuron.x, neuron.y, neuron.z);
+
         self.neurons.push(neuron);
         self.outgoing_counts.push(0);
         
@@ -279,6 +325,7 @@ impl NetworkGraph {
                 }
             }
         }
+        self.sync_total_in_weights();
     }
 
     /// B11: Sign-safe additive ATP hunger threshold matching C++/CUDA compute_dynamic_threshold (specs/14).
@@ -287,6 +334,7 @@ impl NetworkGraph {
         let safe_max = n.max_atp.max(1.0);
         let energy_ratio = (n.energy_atp / safe_max).clamp(crate::engine::constants::MIN_ATP_RATIO, 1.0);
         n.activation_threshold
+            + n.threshold_offset
             + crate::engine::constants::ATP_HUNGER_MAX_RISE * (1.0 - energy_ratio)
     }
 
@@ -405,6 +453,9 @@ impl NetworkGraph {
             }
         }
 
+        // Step 3D diffusive astrocyte lattice after CPU/CUDA neuron & synapse updates.
+        self.step_astrocyte_diffusion(&env);
+
         self.apply_sdr_tuning(current_tick);
         
         // Use configurable output layer boundaries instead of hardcoded 1784..1794
@@ -501,10 +552,10 @@ impl NetworkGraph {
         let weight = if is_inhibitory { weight.abs() } else { weight }; // B3: Dale's Law (sign in flags, weight >= 0)
         let branch_idx = branch_id & crate::engine::constants::SYNAPSE_BRANCH_MASK; // B16: Full 4-bit branch mask (0..15)
         let mut flags = branch_idx; // Bits 0-3
-        if is_inhibitory { flags |= 0x10; } // Bit 4
-        if is_myelinated { flags |= 0x20; } // Bit 5
+        if is_inhibitory { flags |= crate::engine::constants::SYNAPSE_FLAG_INHIBITORY; } // Bit 4
+        if is_myelinated { flags |= crate::engine::constants::SYNAPSE_FLAG_MYELINATED; } // Bit 5
         if (source_id as usize) < self.neurons.len() && self.neurons[source_id as usize].type_ == NeuronType::Photoreceptor as u8 {
-            flags |= 0x40; // Bit 6: is_photoreceptor
+            flags |= crate::engine::constants::SYNAPSE_FLAG_PHOTORECEPTOR; // Bit 6: is_photoreceptor
         }
         
         // Ensure the branch is marked active in the mask so evaluate_branches doesn't skip it
@@ -512,16 +563,22 @@ impl NetworkGraph {
             self.neurons[target_id as usize].active_branches_mask |= 1 << branch_idx;
             
             // If the branch is completely uninitialized (type 0), initialize it according to its role
-            if self.neurons[target_id as usize].branches[branch_idx as usize].branch_type == 0 {
-                let b_type = match branch_idx {
-                    0..=11 => 1, // Proximal (0..4) & Distal (4..12) Basal (avoids 2.0x Trunk amplification/ATP drain)
-                    _ => 3,      // Apical (12..16) Tuft
+            if self.neurons[target_id as usize].branches[branch_idx as usize].branch_type == crate::engine::constants::BRANCH_TYPE_EMPTY {
+                let b_type = if branch_idx <= crate::engine::constants::BASAL_BRANCH_MAX_ID {
+                    crate::engine::constants::BRANCH_TYPE_BASAL // Proximal (0..4) & Distal (4..12) Basal (avoids 2.0x Trunk amplification/ATP drain)
+                } else {
+                    crate::engine::constants::BRANCH_TYPE_TUFT // Apical (12..16) Tuft
                 };
                 self.neurons[target_id as usize].branches[branch_idx as usize].branch_type = b_type;
                 self.neurons[target_id as usize].branches[branch_idx as usize].nmda_threshold = crate::engine::constants::NMDA_THRESHOLD_PACKED;
                 self.neurons[target_id as usize].branches[branch_idx as usize].voltage = crate::engine::constants::RESTING_VOLTAGE_PACKED;
                 self.neurons[target_id as usize].branches[branch_idx as usize].refractory_timer = 0;
                 self.neurons[target_id as usize].branches[branch_idx as usize].local_trace = 0;
+                self.neurons[target_id as usize].branches[branch_idx as usize].local_inh_trace = 0;
+            }
+            // Accumulate incoming non-tombstone synaptic weight for 4-term ATP power budget.
+            if weight >= SYNAPSE_TOMBSTONE_THRESHOLD {
+                self.neurons[target_id as usize].total_in_weight += weight;
             }
         }
         
@@ -535,12 +592,8 @@ impl NetworkGraph {
             source_id,
             target_id,
             weight,
-            neurotransmitter_buffer: 0.0,
-            last_activation_tick: 0,
-            ticks_below_threshold: 0,
-            ticks_until_delivery: 0,
             flags,
-            _padding: [0; 2],
+            ..Default::default()
         };
         
         self.synapses.push(synapse);
@@ -570,6 +623,111 @@ impl NetworkGraph {
                 current_tick
             );
         }
+        self.sync_total_in_weights();
+    }
+
+    /// Recomputes each neuron's total_in_weight over all live non-tombstone synapses.
+    pub fn sync_total_in_weights(&mut self) {
+        for n in &mut self.neurons {
+            n.total_in_weight = 0.0;
+        }
+        let neuron_count = self.neurons.len();
+        for s in &self.synapses {
+            if s.weight >= SYNAPSE_TOMBSTONE_THRESHOLD {
+                let tid = s.target_id as usize;
+                if tid < neuron_count {
+                    self.neurons[tid].total_in_weight += s.weight;
+                }
+            }
+        }
+    }
+
+    /// Sets inter-astrocyte diffusion D_G and neuron exchange rate D_S (supports Virkar D_G=0 ablation).
+    pub fn set_astrocyte_diffusion(&mut self, d_g: f32, d_s: f32) {
+        // Guard NaN/Inf and clamp D_G <= 1/6 (3D 6-neighbor explicit Euler CFL stability bound).
+        let safe_dg = if d_g.is_finite() { d_g } else { ASTROCYTE_MIN_DIFFUSION };
+        let safe_ds = if d_s.is_finite() { d_s } else { ASTROCYTE_MIN_DIFFUSION };
+        self.astrocyte_grid.d_g = safe_dg.clamp(ASTROCYTE_MIN_DIFFUSION, ASTROCYTE_MAX_DG);
+        self.astrocyte_grid.d_s = safe_ds.clamp(ASTROCYTE_MIN_DIFFUSION, ASTROCYTE_MAX_DS);
+    }
+
+    /// Advances the 4x4x4 astrocyte lattice via 6-neighbor Laplacian diffusion, capillary supply, and conservative ATP exchange.
+    pub fn step_astrocyte_diffusion(&mut self, env: &crate::engine::ffi::Environment) {
+        if self.astrocyte_grid.pools.len() != ASTROCYTE_GRID_TILES {
+            self.astrocyte_grid.pools.resize(ASTROCYTE_GRID_TILES, ASTROCYTE_INIT_POOL);
+        }
+        let mut prev = [0.0f32; ASTROCYTE_GRID_TILES];
+        prev.copy_from_slice(&self.astrocyte_grid.pools);
+
+        let d_g = self.astrocyte_grid.d_g;
+        // Capillary supply scales with both oxygen and glucose availability.
+        let supply = self.astrocyte_grid.supply_rate
+            * env.global_oxygen_level.clamp(0.0, 1.0)
+            * env.global_glucose_level.clamp(0.0, 1.0);
+        let mut diffused = [0.0f32; ASTROCYTE_GRID_TILES];
+
+        for ix in 0..ASTROCYTE_GRID_DIM {
+            for iy in 0..ASTROCYTE_GRID_DIM {
+                for iz in 0..ASTROCYTE_GRID_DIM {
+                    let idx = ix * ASTROCYTE_GRID_STRIDE_X + iy * ASTROCYTE_GRID_DIM + iz;
+                    let center = prev[idx];
+                    // Zero-flux Neumann 6-neighbor 3D Laplacian preserves grid ATP when supply=0, d_s=0.
+                    let mut lap = 0.0f32;
+                    if ix > 0 { lap += prev[idx - ASTROCYTE_GRID_STRIDE_X] - center; }
+                    if ix + 1 < ASTROCYTE_GRID_DIM { lap += prev[idx + ASTROCYTE_GRID_STRIDE_X] - center; }
+                    if iy > 0 { lap += prev[idx - ASTROCYTE_GRID_DIM] - center; }
+                    if iy + 1 < ASTROCYTE_GRID_DIM { lap += prev[idx + ASTROCYTE_GRID_DIM] - center; }
+                    if iz > 0 { lap += prev[idx - 1] - center; }
+                    if iz + 1 < ASTROCYTE_GRID_DIM { lap += prev[idx + 1] - center; }
+                    diffused[idx] = (center + d_g * lap + supply).clamp(ASTROCYTE_MIN_POOL, ASTROCYTE_MAX_POOL);
+                }
+            }
+        }
+
+        // Gate lactate shuttling on aerobic/glycolytic thresholds so hypoxia/starvation tests drain normally.
+        let shuttle_active = env.global_oxygen_level >= MIN_OXYGEN_LEVEL
+            && env.global_glucose_level >= MIN_GLUCOSE_LEVEL;
+        let effective_ds = if shuttle_active { self.astrocyte_grid.d_s } else { 0.0 };
+
+        if effective_ds > 0.0 {
+            let pre_exchange_pool = diffused;
+            let mut tile_demand = [0.0f32; ASTROCYTE_GRID_TILES];
+            for n in &self.neurons {
+                if n.is_alive != 1 { continue; }
+                let tid = (n.astrocyte_id as usize).min(ASTROCYTE_GRID_TILES - 1);
+                let delta = effective_ds * (pre_exchange_pool[tid] - n.energy_atp);
+                if delta > 0.0 {
+                    tile_demand[tid] += delta;
+                }
+            }
+
+            let mut draw_scale = [1.0f32; ASTROCYTE_GRID_TILES];
+            for tid in 0..ASTROCYTE_GRID_TILES {
+                if tile_demand[tid] > pre_exchange_pool[tid] && tile_demand[tid] > 0.0 {
+                    draw_scale[tid] = pre_exchange_pool[tid] / tile_demand[tid];
+                }
+            }
+
+            for n in &mut self.neurons {
+                if n.is_alive != 1 { continue; }
+                let tid = (n.astrocyte_id as usize).min(ASTROCYTE_GRID_TILES - 1);
+                let raw_delta = effective_ds * (pre_exchange_pool[tid] - n.energy_atp);
+                let scaled_delta = if raw_delta > 0.0 {
+                    raw_delta * draw_scale[tid]
+                } else {
+                    raw_delta
+                };
+                // Enforce strict two-sided conservation between neuron ATP and tile pool.
+                let new_atp = (n.energy_atp + scaled_delta).clamp(ASTROCYTE_NEURON_ATP_FLOOR, n.max_atp);
+                let realized_delta = new_atp - n.energy_atp;
+                let new_pool = (diffused[tid] - realized_delta).clamp(ASTROCYTE_MIN_POOL, ASTROCYTE_MAX_POOL);
+                let accepted_delta = diffused[tid] - new_pool;
+                n.energy_atp = (n.energy_atp + accepted_delta).clamp(ASTROCYTE_NEURON_ATP_FLOOR, n.max_atp);
+                diffused[tid] = new_pool;
+            }
+        }
+
+        self.astrocyte_grid.pools.copy_from_slice(&diffused);
     }
 
     // Background Service: NeuroGenesis (Growth & Structural Plasticity)
@@ -757,11 +915,12 @@ impl NetworkGraph {
         }
     }
 
-    /// B16: Rebuilds spatial hash buckets after neuron coordinates are updated post-creation.
+    /// B16: Rebuilds spatial hash buckets and refreshes astrocyte tile assignments after coordinate updates.
     pub fn rebuild_voxel_grid(&mut self) {
         self.voxel_grid.clear();
         let voxel_size = 10.0;
-        for n in &self.neurons {
+        for n in &mut self.neurons {
+            n.astrocyte_id = Self::astrocyte_id_for_coords(n.x, n.y, n.z);
             let true_x = (n.x as f32 / COORD_SCALE) / voxel_size;
             let true_y = (n.y as f32 / COORD_SCALE) / voxel_size;
             let true_z = (n.z as f32 / COORD_SCALE) / voxel_size;
@@ -934,5 +1093,144 @@ impl NetworkGraph {
             self.connect(i as u32, target_id, 5.0, best_branch, false, false);
             break; 
         }
+    }
+}
+
+#[cfg(test)]
+mod graph_tests {
+    use super::*;
+
+    /// Verifies compute_dynamic_threshold includes additive threshold_offset alongside ATP hunger rise.
+    #[test]
+    fn test_compute_dynamic_threshold_includes_offset() {
+        let mut graph = NetworkGraph::new();
+        let id = graph.add_neuron(NeuronType::Pyramidal);
+        let n = &mut graph.neurons[id as usize];
+        n.activation_threshold = -52.0;
+        n.max_atp = 100.0;
+        n.energy_atp = 50.0;
+        n.threshold_offset = 0.0;
+        let base_dyn = NetworkGraph::compute_dynamic_threshold(n);
+
+        n.threshold_offset = 4.5;
+        let shifted_dyn = NetworkGraph::compute_dynamic_threshold(n);
+        assert!((shifted_dyn - (base_dyn + 4.5)).abs() < 1e-5);
+    }
+
+    /// Verifies astrocyte_id_for_coords boundary mapping (0..63) and rebuild_voxel_grid synchronization.
+    #[test]
+    fn test_astrocyte_id_mapping_and_rebuild() {
+        assert_eq!(NetworkGraph::astrocyte_id_for_coords(0, 0, 0), 0);
+        assert_eq!(NetworkGraph::astrocyte_id_for_coords(COORD_MAX, COORD_MAX, COORD_MAX), 63);
+        assert_eq!(NetworkGraph::astrocyte_id_for_coords(16384, 32768, 49152), 1 * 16 + 2 * 4 + 3);
+
+        let mut graph = NetworkGraph::new();
+        let id = graph.add_neuron(NeuronType::Pyramidal);
+        let expected_init = NetworkGraph::astrocyte_id_for_coords(
+            graph.neurons[id as usize].x,
+            graph.neurons[id as usize].y,
+            graph.neurons[id as usize].z,
+        );
+        assert_eq!(graph.neurons[id as usize].astrocyte_id, expected_init);
+
+        graph.neurons[id as usize].x = COORD_MAX;
+        graph.neurons[id as usize].y = COORD_MAX;
+        graph.neurons[id as usize].z = COORD_MAX;
+        graph.rebuild_voxel_grid();
+        assert_eq!(graph.neurons[id as usize].astrocyte_id, 63);
+    }
+
+    /// Verifies connect() and sync_total_in_weights() track live weights and exclude negative tombstones.
+    #[test]
+    fn test_total_in_weight_and_tombstone_exclusion() {
+        let mut graph = NetworkGraph::new();
+        let s0 = graph.add_neuron(NeuronType::Pyramidal);
+        let s1 = graph.add_neuron(NeuronType::Pyramidal);
+        let tgt = graph.add_neuron(NeuronType::Pyramidal);
+
+        graph.connect(s0, tgt, 1.5, 0, false, false);
+        graph.connect(s1, tgt, 2.25, 1, true, false);
+        assert!((graph.neurons[tgt as usize].total_in_weight - 3.75).abs() < 1e-5);
+
+        // Tombstone the second synapse and verify sync excludes it.
+        graph.synapses[1].weight = -1.0;
+        graph.sync_total_in_weights();
+        assert!((graph.neurons[tgt as usize].total_in_weight - 1.5).abs() < 1e-5);
+    }
+
+    /// Verifies 6-neighbor Laplacian ATP conservation and D_G=0 vs D_G>0 spatial redistribution.
+    #[test]
+    fn test_astrocyte_diffusion_conservation_and_spatial_smoothing() {
+        let mut graph = NetworkGraph::new();
+        graph.set_astrocyte_diffusion(0.1, 0.0);
+        graph.astrocyte_grid.supply_rate = 0.0;
+        graph.astrocyte_grid.pools.fill(40.0);
+        graph.astrocyte_grid.pools[0] = 100.0;
+        let initial_sum: f32 = graph.astrocyte_grid.pools.iter().sum();
+
+        let env = crate::engine::ffi::Environment {
+            global_oxygen_level: 1.0,
+            global_glucose_level: 1.0,
+            dopamine_multiplier: 1.0,
+            toxin_levels: 0.0,
+            light_level: 0.0,
+            stdp_learning_rate: 0.0,
+            wakefulness_multiplier: 1.0,
+            thermal_noise_scale: 0.0,
+        };
+        for _ in 0..10 {
+            graph.step_astrocyte_diffusion(&env);
+        }
+        let after_sum: f32 = graph.astrocyte_grid.pools.iter().sum();
+        assert!((after_sum - initial_sum).abs() < 1e-3);
+        assert!(graph.astrocyte_grid.pools[0] < 100.0);
+        assert!(graph.astrocyte_grid.pools[1] > 40.0);
+
+        // Compare localized depletion recovery under D_G = 0 vs D_G > 0.
+        let mut g_iso = NetworkGraph::new();
+        g_iso.set_astrocyte_diffusion(0.0, 0.05);
+        g_iso.astrocyte_grid.supply_rate = 0.0;
+        g_iso.astrocyte_grid.pools[0] = 0.0;
+        g_iso.step_astrocyte_diffusion(&env);
+
+        let mut g_diff = NetworkGraph::new();
+        g_diff.set_astrocyte_diffusion(0.1, 0.05);
+        g_diff.astrocyte_grid.supply_rate = 0.0;
+        g_diff.astrocyte_grid.pools[0] = 0.0;
+        g_diff.step_astrocyte_diffusion(&env);
+        assert!(g_diff.astrocyte_grid.pools[0] > g_iso.astrocyte_grid.pools[0]);
+    }
+
+    /// Verifies set_astrocyte_diffusion enforces the 3D 6-neighbor CFL bound and NaN fallback.
+    #[test]
+    fn test_set_astrocyte_diffusion_cfl_and_nan_guards() {
+        let mut graph = NetworkGraph::new();
+        graph.set_astrocyte_diffusion(0.5, 2.0);
+        assert!(graph.astrocyte_grid.d_g <= ASTROCYTE_MAX_DG);
+        assert!(graph.astrocyte_grid.d_s <= ASTROCYTE_MAX_DS);
+
+        // With supply=0 and no neurons, clamped D_G conserves grid ATP without phantom gain.
+        graph.astrocyte_grid.supply_rate = 0.0;
+        graph.astrocyte_grid.pools.fill(0.0);
+        graph.astrocyte_grid.pools[0] = 100.0;
+        let env = crate::engine::ffi::Environment {
+            global_oxygen_level: 1.0,
+            global_glucose_level: 1.0,
+            dopamine_multiplier: 1.0,
+            toxin_levels: 0.0,
+            light_level: 0.0,
+            stdp_learning_rate: 0.0,
+            wakefulness_multiplier: 1.0,
+            thermal_noise_scale: 0.0,
+        };
+        for _ in 0..50 {
+            graph.step_astrocyte_diffusion(&env);
+        }
+        let after_sum: f32 = graph.astrocyte_grid.pools.iter().sum();
+        assert!((after_sum - 100.0).abs() < 1e-3);
+
+        graph.set_astrocyte_diffusion(f32::NAN, f32::NAN);
+        assert!(graph.astrocyte_grid.d_g.is_finite() && graph.astrocyte_grid.d_g == ASTROCYTE_MIN_DIFFUSION);
+        assert!(graph.astrocyte_grid.d_s.is_finite() && graph.astrocyte_grid.d_s == ASTROCYTE_MIN_DIFFUSION);
     }
 }

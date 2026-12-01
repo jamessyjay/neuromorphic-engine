@@ -49,22 +49,24 @@ static inline __device__ __host__ float unpack_voltage(uint16_t v) {
 }
 
 #ifdef USE_CUDA
-__device__ void atomic_add_packed_voltage(uint16_t* address, float voltage_impact) {
+__device__ float atomic_add_packed_voltage(uint16_t* address, float voltage_impact) {
     uint16_t assumed, old = *address;
+    float actual_delta = 0.0f;
     do {
         assumed = old;
-        float current_v = unpack_voltage(assumed);
-        current_v += voltage_impact;
-        current_v = fmaxf(VOLTAGE_MIN_CLAMP, fminf(current_v, VOLTAGE_MAX_CLAMP)); // Saturation limit (Spec 2.2)
-        uint16_t new_val = pack_voltage(current_v);
+        float old_v = unpack_voltage(assumed);
+        float new_v = fmaxf(VOLTAGE_MIN_CLAMP, fminf(old_v + voltage_impact, VOLTAGE_MAX_CLAMP)); // Saturation limit (Spec 2.2)
+        uint16_t new_val = pack_voltage(new_v);
+        actual_delta = unpack_voltage(new_val) - old_v;
         old = atomicCAS(address, assumed, new_val);
     } while (assumed != old);
+    return actual_delta;
 }
 
 // Lock-free CAS max for branch local_trace on excitatory delivery
 __device__ inline void atomic_max_local_trace(Compartment* b, uint8_t new_trace) {
     if (b->local_trace >= new_trace) return;
-    // nmda_threshold (2B) + local_trace (1B) + _pad (1B) form a 4-byte aligned word at offset 4
+    // nmda_threshold (2B) + local_trace (1B) + local_inh_trace (1B) form a 4-byte aligned word at offset 4
     unsigned int* word_addr = (unsigned int*)&b->nmda_threshold;
     unsigned int assumed, old = *word_addr;
     do {
@@ -76,18 +78,47 @@ __device__ inline void atomic_max_local_trace(Compartment* b, uint8_t new_trace)
         old = atomicCAS(word_addr, assumed, updated);
     } while (assumed != old);
 }
+
+// Lock-free CAS max for branch local_inh_trace on inhibitory delivery
+__device__ inline void atomic_max_local_inh_trace(Compartment* b, uint8_t new_trace) {
+    if (b->local_inh_trace >= new_trace) return;
+    // nmda_threshold (2B) + local_trace (1B) + local_inh_trace (1B) form a 4-byte aligned word at offset 4
+    unsigned int* word_addr = (unsigned int*)&b->nmda_threshold;
+    unsigned int assumed, old = *word_addr;
+    do {
+        assumed = old;
+        uint8_t cur = (uint8_t)((assumed >> COMPARTMENT_INH_TRACE_BIT_SHIFT) & COMPARTMENT_TRACE_BYTE_MASK);
+        if (cur >= new_trace) break;
+        unsigned int updated = (assumed & ~(COMPARTMENT_TRACE_BYTE_MASK << COMPARTMENT_INH_TRACE_BIT_SHIFT)) | ((unsigned int)new_trace << COMPARTMENT_INH_TRACE_BIT_SHIFT);
+        old = atomicCAS(word_addr, assumed, updated);
+    } while (assumed != old);
+}
+
+// Thread-safe atomic ATP subtraction clamped at floor_val
+__device__ inline void atomic_sub_atp_floor(float* addr, float cost, float floor_val) {
+    if (cost <= 0.0f) return;
+    int* addr_as_int = (int*)addr;
+    int assumed, old = *addr_as_int;
+    do {
+        assumed = old;
+        float cur = __int_as_float(assumed);
+        float next = fmaxf(floor_val, cur - cost);
+        if (next == cur) break;
+        old = atomicCAS(addr_as_int, assumed, __float_as_int(next));
+    } while (assumed != old);
+}
 #else
 #include <atomic>
-static inline void atomic_add_packed_voltage(uint16_t* address, float voltage_impact) {
+static inline float atomic_add_packed_voltage(uint16_t* address, float voltage_impact) {
     std::atomic<uint16_t>* atomic_addr = reinterpret_cast<std::atomic<uint16_t>*>(address);
     uint16_t old = atomic_addr->load(std::memory_order_relaxed);
     while (true) {
-        float current_v = unpack_voltage(old);
-        current_v += voltage_impact;
-        current_v = current_v > VOLTAGE_MAX_CLAMP ? VOLTAGE_MAX_CLAMP : (current_v < VOLTAGE_MIN_CLAMP ? VOLTAGE_MIN_CLAMP : current_v); // Saturation limit (Spec 2.2)
-        uint16_t new_val = pack_voltage(current_v);
+        float old_v = unpack_voltage(old);
+        float new_v = old_v + voltage_impact;
+        new_v = new_v > VOLTAGE_MAX_CLAMP ? VOLTAGE_MAX_CLAMP : (new_v < VOLTAGE_MIN_CLAMP ? VOLTAGE_MIN_CLAMP : new_v); // Saturation limit (Spec 2.2)
+        uint16_t new_val = pack_voltage(new_v);
         if (atomic_addr->compare_exchange_weak(old, new_val, std::memory_order_relaxed)) {
-            break;
+            return unpack_voltage(new_val) - old_v;
         }
     }
 }
@@ -98,7 +129,37 @@ static inline void atomic_max_local_trace(Compartment* b, uint8_t new_trace) {
     uint8_t cur = trace_addr->load(std::memory_order_relaxed);
     while (new_trace > cur && !trace_addr->compare_exchange_weak(cur, new_trace, std::memory_order_relaxed)) {}
 }
+
+// Lock-free atomic max for CPU Rayon dendritic local_inh_trace updates
+static inline void atomic_max_local_inh_trace(Compartment* b, uint8_t new_trace) {
+    std::atomic<uint8_t>* trace_addr = reinterpret_cast<std::atomic<uint8_t>*>(&b->local_inh_trace);
+    uint8_t cur = trace_addr->load(std::memory_order_relaxed);
+    while (new_trace > cur && !trace_addr->compare_exchange_weak(cur, new_trace, std::memory_order_relaxed)) {}
+}
+
+// Thread-safe atomic ATP subtraction clamped at floor_val
+static inline void atomic_sub_atp_floor(float* addr, float cost, float floor_val) {
+    if (cost <= 0.0f) return;
+    std::atomic<float>* atomic_addr = reinterpret_cast<std::atomic<float>*>(addr);
+    float cur = atomic_addr->load(std::memory_order_relaxed);
+    while (true) {
+        float next = fmaxf(floor_val, cur - cost);
+        if (next == cur) break;
+        if (atomic_addr->compare_exchange_weak(cur, next, std::memory_order_release, std::memory_order_relaxed)) {
+            break;
+        }
+    }
+}
 #endif
+
+// Stateless deterministic PCG32 unit roll in [0.0f, 1.0f) for per-synapse Malkin release probability
+static inline __device__ float get_synapse_unit_roll(uint32_t current_tick, uint32_t source_id, uint32_t target_id, int branch_id) {
+    uint32_t seed = (current_tick * THERMAL_NOISE_MAGIC_A) ^ (source_id * PCG_SYNAPSE_SALT) ^ target_id ^ (uint32_t)branch_id;
+    uint32_t state = seed * THERMAL_NOISE_MAGIC_A + THERMAL_NOISE_MAGIC_B;
+    uint32_t word = ((state >> ((state >> PCG_TOP_SHIFT) + PCG_BASE_SHIFT)) ^ state) * THERMAL_NOISE_MAGIC_C;
+    uint32_t rand_int = (word >> PCG_XSH_SHIFT) ^ word;
+    return (float)(rand_int % PRNG_UNIT_MOD) / PRNG_UNIT_MOD_F;
+}
 
 
 // Fast stateless PRNG (PCG32-RXS-M-XS) for Thermal Noise
@@ -130,6 +191,8 @@ static inline __device__ void die_gracefully(BaseNeuron* n, uint8_t reason, uint
     n->calcium_level = 0.0f;
     n->refractory_time_left = 0.0f;
     n->metabolic_wear = 0; // 1.0 packed -> 65535, 0.0 -> 0
+    n->adaptation_w = 0.0f; // Reset SFA current on apoptosis
+    n->ema_firing_rate = 0.0f; // Reset EMA firing rate on apoptosis
 }
 
 // Atomic function: metabolism
@@ -148,12 +211,19 @@ static inline __device__ void update_metabolism(BaseNeuron* n, Environment env, 
             n->current_voltage = n->resting_voltage;
             n->dead_ticks = 0;
             n->death_reason = DEATH_NONE;
+            n->adaptation_w = 0.0f;
+            n->ema_firing_rate = 0.0f;
         }
         return;
     }
 
-    // Advance 8-bit circular oscillator (0..255) used for phase-resonance synaptic gating
-    n->internal_phase = (n->internal_phase + 1) % PHASE_CYCLE_PERIOD;
+    // Advance 8-bit circular oscillator by phase_freq (minimum 1) for phase-resonance gating
+    uint8_t phase_stride = (n->phase_freq > 0) ? n->phase_freq : DEFAULT_PHASE_FREQ;
+    n->internal_phase = (uint8_t)(((uint32_t)n->internal_phase + (uint32_t)phase_stride) % PHASE_CYCLE_PERIOD);
+
+    // Continuous decay of spike-frequency adaptation (200 ms) and EMA firing rate (500 ms, Hz)
+    n->adaptation_w *= SFA_DECAY;
+    n->ema_firing_rate *= EMA_RATE_DECAY;
 
     // Phase 40: Recovery (Asymptotic to max_atp)
     float atp_gap = n->max_atp - n->energy_ATP;
@@ -173,11 +243,9 @@ static inline __device__ void update_metabolism(BaseNeuron* n, Environment env, 
         hypoxia_penalty = (HYPOXIA_PENALTY_BASE - env.global_oxygen_level); 
     }
     
-    // Fast proxy for incoming activity cost (1/10th of spike cost for processing signals)
-    // Avoids atomic collisions from thousands of incoming synapses
-    float active_processing_cost = (n->spikes_in_last_window * ACTIVE_PROCESSING_ATP_COST);
-    
-    float passive_drain = BASELINE_LEAK_RATE + hypoxia_penalty + active_processing_cost;
+    // 4-term ATP power budget (Terms 1 & 2): basal somatic leak + incoming synaptic weight maintenance
+    float maint_cost = fmaxf(0.0f, n->total_in_weight) * ATP_WEIGHT_MAINT_COEFF;
+    float passive_drain = BASELINE_LEAK_RATE + maint_cost + hypoxia_penalty;
     
     // Phase 14: Metabolic Calibration (Protocol "Evolution")
     if (current_tick < NETWORK_GRACE_PERIOD_TICKS) {
@@ -231,6 +299,7 @@ static inline __device__ void evaluate_branches(BaseNeuron* n) {
         if (b->branch_type == BRANCH_TYPE_EMPTY) continue;
 
         b->local_trace = (uint8_t)((float)b->local_trace * BRANCH_TRACE_DECAY);
+        b->local_inh_trace = (uint8_t)((float)b->local_inh_trace * BRANCH_INH_TRACE_DECAY); // Decay branch GABA trace before cooldown
 
         // Refractory period for branch
         if (b->refractory_timer > 0) {
@@ -357,6 +426,19 @@ static inline __device__ void process_spike(BaseNeuron* n, Environment env, uint
         if (n->current_voltage < VOLTAGE_MIN_CLAMP) n->current_voltage = VOLTAGE_MIN_CLAMP;
     }
 
+    // K_ATP metabolic hyperpolarizing brake + spike-frequency adaptation applied before threshold check
+    if (n->type != TYPE_PHOTORECEPTOR) {
+        if (n->energy_ATP < ATP_STRESS_THRESHOLD) {
+            float deficit = 1.0f - (fmaxf(0.0f, n->energy_ATP) / ATP_STRESS_THRESHOLD);
+            float g_katp = KATP_G_MAX * deficit * deficit;
+            n->current_voltage -= g_katp * (n->current_voltage - KATP_REVERSAL_MV);
+        }
+        if (n->adaptation_w > 0.0f) {
+            n->current_voltage -= n->adaptation_w * SFA_VOLTAGE_COUPLING;
+        }
+        n->current_voltage = fmaxf(VOLTAGE_MIN_CLAMP, fminf(VOLTAGE_MAX_CLAMP, n->current_voltage));
+    }
+
     float dynamic_threshold = compute_dynamic_threshold(n);
 
     if (n->current_voltage > dynamic_threshold) {
@@ -372,9 +454,11 @@ static inline __device__ void process_spike(BaseNeuron* n, Environment env, uint
             n->refractory_time_left = ABSOLUTE_REFRACTORY_PERIOD;
             n->spike_trace = 1.0f; // Phase 45: Reset trace on spike
             
-            // Metabolic Cost
+            // Metabolic Cost & Phase 2 SFA / Hz EMA Rate
             n->energy_ATP -= ATP_SPIKE_COST;
             n->calcium_level += CALCIUM_SPIKE_GAIN;
+            n->adaptation_w += SFA_SPIKE_JUMP; // Accumulate hyperpolarizing adaptation current
+            n->ema_firing_rate += (1.0f - EMA_RATE_DECAY) * SECONDS_TO_MS_F; // Spike impulse in Hz units
             
             // Track spike count for Window (saturating u8)
             if (n->spikes_in_last_window < MAX_U8_SATURATING) {
@@ -409,7 +493,10 @@ static inline __device__ void process_spike(BaseNeuron* n, Environment env, uint
     }
 }
 
-static inline __device__ void process_synapse(Synapse* s, BaseNeuron* source, BaseNeuron* target, float ltp_mult, float ltd_mult, uint32_t current_tick) {
+static inline __device__ void process_synapse(Synapse* s, BaseNeuron* source, BaseNeuron* target, float stdp_lr, float dopamine, uint32_t current_tick) {
+    // Tombstone guard MUST precede alive check so pruned synapses are never resurrected
+    if (s->weight < 0.0f) return;
+
     // Phase 40 Performance: Early exit for dead neural pathways
     if (!source->is_alive || !target->is_alive) {
         s->weight = fmaxf(MIN_SYNAPSE_WEIGHT, fminf(s->weight, MAX_SYNAPSE_WEIGHT));
@@ -453,10 +540,21 @@ static inline __device__ void process_synapse(Synapse* s, BaseNeuron* source, Ba
             // Synaptic failure: target lacks ATP to process incoming neurotransmitters.
             s->neurotransmitter_buffer = 0.0f;
         } else {
+            int branch_id = s->flags & SYNAPSE_BRANCH_MASK;
             bool reliability_failed = false;
             if (s->weight < SYNAPSE_RELIABILITY_THRESHOLD) {
                 float failure_roll = (float)((current_tick + s->source_id + s->target_id) % RANDOM_MODULO_BASE) / (float)RANDOM_MODULO_BASE;
                 if (failure_roll > SYNAPSE_RELIABILITY_THRESHOLD) {
+                    s->neurotransmitter_buffer *= SYNAPSE_RELIABILITY_PENALTY;
+                    reliability_failed = true;
+                }
+            }
+            // Malkin Eq. 13 energy-budget release reliability p(E) = b/(1+b), b = k * E^4
+            float syn_energy = (float)s->energy_budget_q8 / ENERGY_BUDGET_Q8_SCALE;
+            if (!reliability_failed && syn_energy < MALKIN_BASE_ENERGY) {
+                float b_odds = MALKIN_RELIABILITY_K * powf(syn_energy, MALKIN_RELIABILITY_POWER);
+                float p_rel = b_odds / (1.0f + b_odds);
+                if (get_synapse_unit_roll(current_tick, s->source_id, s->target_id, branch_id) >= p_rel) {
                     s->neurotransmitter_buffer *= SYNAPSE_RELIABILITY_PENALTY;
                     reliability_failed = true;
                 }
@@ -466,9 +564,10 @@ static inline __device__ void process_synapse(Synapse* s, BaseNeuron* source, Ba
                 if (s->neurotransmitter_buffer > MAX_VESICLES) s->neurotransmitter_buffer = MAX_VESICLES;
                 s->weight = fmaxf(MIN_SYNAPSE_WEIGHT, fminf(s->weight, MAX_SYNAPSE_WEIGHT));
 
-                // Receptor Saturation (decoupled from dopamine) & one-shot cleft clearance
+                // Receptor saturation includes transient E-LTP synaptic_cache_q11 alongside persistent weight
+                float w_trans_delivery = (float)s->synaptic_cache_q11 / SYNAPTIC_CACHE_Q11_SCALE;
                 float available_chemical = s->neurotransmitter_buffer;
-                float receptor_limit = s->weight;
+                float receptor_limit = fmaxf(MIN_SYNAPSE_WEIGHT, fminf(s->weight + w_trans_delivery, MAX_SYNAPSE_WEIGHT));
                 float effective_signal = (available_chemical < receptor_limit) ? available_chemical : receptor_limit;
 
                 s->last_activation_tick = current_tick;
@@ -486,78 +585,152 @@ static inline __device__ void process_synapse(Synapse* s, BaseNeuron* source, Ba
                 effective_signal *= phase_multiplier;
 
                 float voltage_impact = effective_signal * RECEPTOR_SCALE_CONSTANT;
-                int branch_id = s->flags & SYNAPSE_BRANCH_MASK;
+                float actual_delta_v = 0.0f;
 
                 if (is_inhibitory) {
-                    atomic_add_packed_voltage(&target->branches[branch_id].voltage, -voltage_impact);
+                    actual_delta_v = atomic_add_packed_voltage(&target->branches[branch_id].voltage, -voltage_impact);
+                    if (voltage_impact > 0.0f) {
+                        // Branch-local GABA trace (0..255) suppresses excitatory STDP on this compartment
+                        uint8_t inh_bump = (uint8_t)fminf(LOCAL_TRACE_MAX_F, fmaxf(EPSP_TRACE_MIN, voltage_impact * EPSP_TRACE_SCALE));
+                        atomic_max_local_inh_trace(&target->branches[branch_id], inh_bump);
+                    }
                     if (branch_id <= PROXIMAL_BRANCH_MAX_ID) {
                         // B3: Perisomatic GABA_A shunting directly hyperpolarizes soma
                         atomicAdd(&target->current_voltage, -fminf(MAX_PERISOMATIC_SHUNT_MV, voltage_impact * BASAL_SOMA_GAIN));
                     }
                 } else {
-                    atomic_add_packed_voltage(&target->branches[branch_id].voltage, voltage_impact);
+                    actual_delta_v = atomic_add_packed_voltage(&target->branches[branch_id].voltage, voltage_impact);
                     if (voltage_impact > 0.0f) {
                         // B5: Sub-NMDA EPSP trace (0..128) recorded upon excitatory delivery
                         uint8_t bump = (uint8_t)fminf(SUB_NMDA_TRACE_MAX, fmaxf(EPSP_TRACE_MIN, voltage_impact * EPSP_TRACE_SCALE));
                         atomic_max_local_trace(&target->branches[branch_id], bump);
                     }
                 }
+
+                // 4-term ATP power budget (Term 4): postsynaptic ion-pump cost proportional to realized voltage excursion
+                float tx_atp_cost = (fabsf(actual_delta_v) / RECEPTOR_SCALE_CONSTANT) * ATP_TX_COST_COEFF;
+                atomic_sub_atp_floor(&target->energy_ATP, tx_atp_cost, ATP_FLOOR_CLAMP);
             }
         }
     }
 
-    // Phase 45: Spike-Timing-Dependent Plasticity (STDP) with Dopamine Modulation
-    // Trace-based LTP (Potentiation)
-    if (ltp_mult != 0.0f) {
-        if (!is_inhibitory && target->last_spike_tick == current_tick) {
-            if (src_last_spike > 0 && src_last_spike < target->last_spike_tick) {
+    if (is_inhibitory) {
+        // Vogels/Massey homeostatic iSTDP regulating target->ema_firing_rate toward ISTDP_TARGET_RATE_HZ
+        if (stdp_lr > 0.0f && (delivered_this_tick || target->last_spike_tick == current_tick)) {
+            float rate_error = (target->ema_firing_rate - ISTDP_TARGET_RATE_HZ) / ISTDP_TARGET_RATE_HZ;
+            rate_error = fmaxf(-1.0f, fminf(ISTDP_MAX_RATE_ERROR, rate_error));
+            float dw_inh = 0.0f;
+            if (delivered_this_tick) {
+                dw_inh += stdp_lr * ISTDP_LEARNING_RATE * (1.0f + target->spike_trace) * rate_error;
+            }
+            if (target->last_spike_tick == current_tick) {
+                dw_inh += stdp_lr * ISTDP_LEARNING_RATE * source->spike_trace * rate_error;
+            }
+            s->weight = fmaxf(MIN_SYNAPSE_WEIGHT, fminf(MAX_SYNAPSE_WEIGHT, s->weight + dw_inh));
+        }
+    } else {
+        // Excitatory 3-factor STDP with fast-path idle skip when eligibility and cache are both zero
+        bool has_plasticity_activity = (s->eligibility_q12 != 0)
+            || (s->synaptic_cache_q11 != 0)
+            || delivered_this_tick
+            || (target->last_spike_tick == current_tick);
+
+        if (has_plasticity_activity) {
+            float e_ij = (float)s->eligibility_q12 / ELIGIBILITY_Q12_SCALE;
+            float w_trans = (float)s->synaptic_cache_q11 / SYNAPTIC_CACHE_Q11_SCALE;
+            float weight_factor = s->weight / MAX_SYNAPSE_WEIGHT;
+            float head_room = (MAX_SYNAPSE_WEIGHT - s->weight) / MAX_SYNAPSE_WEIGHT;
+
+            // Decay 250 ms eligibility trace and 1000 ms transient E-LTP cache with anti-stall tail nudge
+            if (s->eligibility_q12 != 0) {
+                int16_t old_eq = s->eligibility_q12;
+                float decayed_e = e_ij * ELIGIBILITY_DECAY_250MS;
+                int16_t new_eq = (int16_t)llroundf(fmaxf(ELIGIBILITY_Q12_MIN_F, fminf(ELIGIBILITY_Q12_MAX_F, decayed_e)) * ELIGIBILITY_Q12_SCALE);
+                if (new_eq == old_eq && (current_tick % ELIGIBILITY_TAIL_DECAY_TICKS) == 0) {
+                    new_eq += (old_eq > 0) ? -1 : 1;
+                }
+                e_ij = (float)new_eq / ELIGIBILITY_Q12_SCALE;
+            }
+            if (s->synaptic_cache_q11 != 0) {
+                int16_t old_cq = s->synaptic_cache_q11;
+                float decayed_c = w_trans * CACHE_DECAY;
+                int16_t new_cq = (int16_t)llroundf(fmaxf(SYNAPTIC_CACHE_Q11_MIN_F, fminf(SYNAPTIC_CACHE_Q11_MAX_F, decayed_c)) * SYNAPTIC_CACHE_Q11_SCALE);
+                if (new_cq == old_cq && (current_tick % CACHE_TAIL_DECAY_TICKS) == 0) {
+                    new_cq += (old_cq > 0) ? -1 : 1;
+                }
+                w_trans = (float)new_cq / SYNAPTIC_CACHE_Q11_SCALE;
+            }
+
+            // Stage 1: Dimensionless eligibility update gated by dendritic excitation and branch-local GABA trace
+            if (stdp_lr != 0.0f) {
                 int branch_id = s->flags & SYNAPSE_BRANCH_MASK;
-                float branch_activity = (float)target->branches[branch_id].local_trace / LOCAL_TRACE_MAX_F;
-                float src_trace = source->spike_trace; 
-                
-                if (ltp_mult > 0.0f) {
-                    // Diminishing returns for LTP near max weight
-                    float head_room = (MAX_SYNAPSE_WEIGHT - s->weight) / MAX_SYNAPSE_WEIGHT;
-                    s->weight += src_trace * branch_activity * ltp_mult * head_room;
-                } else {
-                    // Anti-Hebbian (Punishment): Strongly depress causal firing
-                    float weight_factor = s->weight / MAX_SYNAPSE_WEIGHT;
-                    // ltp_mult is negative during punishment, so adding it decreases weight
-                    s->weight += src_trace * branch_activity * ltp_mult * (STDP_PUNISH_LTP_BASE + weight_factor * STDP_PUNISH_LTP_WEIGHT_GAIN);
+                float exc_gate = (float)target->branches[branch_id].local_trace / LOCAL_TRACE_MAX_F;
+                float inh_gate = fmaxf(0.0f, 1.0f - BRANCH_GABA_GAMMA_INH * ((float)target->branches[branch_id].local_inh_trace / LOCAL_TRACE_MAX_F));
+                float branch_gate = exc_gate * inh_gate;
+
+                if (target->last_spike_tick == current_tick && src_last_spike > 0 && src_last_spike < target->last_spike_tick) {
+                    // Causal LTP eligibility
+                    e_ij += source->spike_trace * branch_gate * head_room;
+                }
+                if (delivered_this_tick && src_last_spike > 0 && target->last_spike_tick < src_last_spike) {
+                    // Acausal LTD eligibility (fires strictly once on axonal delivery tick)
+                    float ltd_damp = (s->weight < STDP_LTD_DAMP_THRESHOLD) ? 1.0f : STDP_LTD_HIGH_WEIGHT_DAMP;
+                    e_ij -= STDP_LTD_TO_LTP_RATIO * target->spike_trace * branch_gate * ltd_damp * (1.0f + weight_factor);
                 }
             }
-        }
-    }
+            e_ij = fmaxf(ELIGIBILITY_Q12_MIN_F, fminf(ELIGIBILITY_Q12_MAX_F, e_ij));
+            int16_t e_q = (int16_t)llroundf(e_ij * ELIGIBILITY_Q12_SCALE);
+            e_ij = (float)e_q / ELIGIBILITY_Q12_SCALE;
 
-    // Trace-based LTD (Depression): strictly gated on delivered_this_tick (fires at most once per spike)
-    if (ltd_mult != 0.0f && delivered_this_tick && !is_inhibitory) {
-        if (src_last_spike > 0 && target->last_spike_tick < src_last_spike) {
-            int branch_id = s->flags & SYNAPSE_BRANCH_MASK;
-            float branch_activity = (float)target->branches[branch_id].local_trace / LOCAL_TRACE_MAX_F;
-            
-            if (ltd_mult > 0.0f) {
-                // Stronger LTD for heavier weights
-                float weight_factor = s->weight / MAX_SYNAPSE_WEIGHT;
-                if (s->weight < STDP_LTD_DAMP_THRESHOLD) {
-                    s->weight -= target->spike_trace * branch_activity * ltd_mult * (1.0f + weight_factor);
+            // Stage 2: Neuromodulated transfer from eligibility into transient E-LTP cache w_trans (Malkin metaplasticity)
+            if (stdp_lr != 0.0f && dopamine != 0.0f && e_q != 0) {
+                float energy_budget = (float)s->energy_budget_q8 / ENERGY_BUDGET_Q8_SCALE;
+                float eta_meta = 1.0f / (1.0f + MALKIN_ALPHA_META * fmaxf(0.0f, energy_budget - MALKIN_BASE_ENERGY));
+                float dw = 0.0f;
+                if (dopamine > 0.0f) {
+                    dw = stdp_lr * STDP_BASE_LTP_GAIN * dopamine * e_ij * eta_meta;
                 } else {
-                    s->weight -= target->spike_trace * branch_activity * ltd_mult * STDP_LTD_HIGH_WEIGHT_DAMP * (1.0f + weight_factor);
+                    // Anti-Hebbian punishment reversing causal vs acausal polarity
+                    if (e_ij > 0.0f) {
+                        float base_e = (head_room > 0.0f) ? (e_ij / head_room) : e_ij;
+                        dw = stdp_lr * STDP_BASE_LTP_GAIN * dopamine * base_e
+                           * (STDP_PUNISH_LTP_BASE + weight_factor * STDP_PUNISH_LTP_WEIGHT_GAIN) * eta_meta;
+                    } else {
+                        float raw_ltd = -e_ij / STDP_LTD_TO_LTP_RATIO;
+                        dw = stdp_lr * STDP_BASE_LTD_GAIN * (-dopamine) * raw_ltd
+                           * head_room * STDP_PUNISH_LTD_SCALE * eta_meta;
+                    }
                 }
-            } else {
-                // Anti-Hebbian (Punishment): Potentiate acausal firing
-                float head_room = (MAX_SYNAPSE_WEIGHT - s->weight) / MAX_SYNAPSE_WEIGHT;
-                // ltd_mult is negative during punishment, so subtracting it increases weight
-                // Reduce the potentiation to avoid weight explosion during punishment
-                s->weight -= target->spike_trace * branch_activity * ltd_mult * head_room * STDP_PUNISH_LTD_SCALE; 
+                w_trans += dw;
+                e_q = 0; // Consumed into transient cache; decays at 250 ms tau when dopamine == 0
             }
-        }
-    }
+            w_trans = fmaxf(SYNAPTIC_CACHE_Q11_MIN_F, fminf(SYNAPTIC_CACHE_Q11_MAX_F, w_trans));
+            int16_t c_q = (int16_t)llroundf(w_trans * SYNAPTIC_CACHE_Q11_SCALE);
+            w_trans = (float)c_q / SYNAPTIC_CACHE_Q11_SCALE;
 
-    // Homeostatic Scaling of Weights (Phase 23)
-    if (target->spikes_in_last_window > SYNAPSE_SCALING_HIGH) {
-        s->weight -= SYNAPSE_PENALTY;
-    } else if (target->spikes_in_last_window < SYNAPSE_SCALING_LOW && s->weight < SYNAPSE_RECOVERY_MAX_WEIGHT) {
-        s->weight += SYNAPSE_RECOVERY;
+            // Stage 3: AMPK/mTOR L-LTP consolidation gate flushing w_trans -> weight with ATP cost & Malkin Eq. 29 reallocation
+            if (fabsf(w_trans) >= CACHE_CONSOLIDATION_THRESH && target->energy_ATP > AMPK_ATP_GATE_RATIO * target->max_atp) {
+                float w_pers_old = s->weight;
+                s->weight = fmaxf(MIN_SYNAPSE_WEIGHT, fminf(MAX_SYNAPSE_WEIGHT, w_pers_old + w_trans));
+                float lltp_cost = ATP_LLTP_COST_COEFF * fabsf(w_trans);
+                atomic_sub_atp_floor(&target->energy_ATP, lltp_cost, ATP_FLOOR_CLAMP);
+                float e_old = (float)s->energy_budget_q8 / ENERGY_BUDGET_Q8_SCALE;
+                float e_pow = powf(e_old, MALKIN_POWER_EXP) + MALKIN_REALLOC_GAIN * (w_trans * w_trans) / (w_pers_old + MALKIN_WEIGHT_EPS);
+                float e_new = fminf(ENERGY_BUDGET_Q8_MAX_F, powf(e_pow, MALKIN_INV_EXP));
+                s->energy_budget_q8 = (uint16_t)llroundf(e_new * ENERGY_BUDGET_Q8_SCALE);
+                c_q = 0;
+            }
+
+            s->eligibility_q12 = e_q;
+            s->synaptic_cache_q11 = c_q;
+        }
+
+        // Homeostatic Scaling of Weights (Phase 23) — excitatory only so hyperactive targets do not weaken GABA inhibition
+        if (target->spikes_in_last_window > SYNAPSE_SCALING_HIGH) {
+            s->weight -= SYNAPSE_PENALTY;
+        } else if (target->spikes_in_last_window < SYNAPSE_SCALING_LOW && s->weight < SYNAPSE_RECOVERY_MAX_WEIGHT) {
+            s->weight += SYNAPSE_RECOVERY;
+        }
     }
 
     // Limits (Applied globally at the very end of process_synapse to catch LTP, Homeostatic Scaling, and LTD)
@@ -608,6 +781,8 @@ __global__ void tick_neurons_prep_and_vote_kernel(BaseNeuron* neurons, int count
             n->current_voltage = n->resting_voltage;
             n->dead_ticks = 0;
             n->death_reason = 0;
+            n->adaptation_w = 0.0f;
+            n->ema_firing_rate = 0.0f;
         }
         return;
     }
@@ -621,6 +796,9 @@ __global__ void tick_neurons_prep_and_vote_kernel(BaseNeuron* neurons, int count
     
     // Thermal Noise
     n->current_voltage += get_thermal_noise(n->id, current_tick, env.thermal_noise_scale);
+    if (n->spikes_in_last_window > 0 && current_tick % SPIKE_WINDOW_RESET_TICKS == 0) {
+        n->spikes_in_last_window = 0;
+    }
     
     // WTA Voting Phase
     if (n->type != TYPE_PYRAMIDAL && n->type != TYPE_INTERNEURON) return;
@@ -761,12 +939,7 @@ __global__ void tick_synapses_kernel(Synapse* synapses, int syn_count, BaseNeuro
         return;
     }
 
-    // Pre-calculate STDP multipliers to save cycles in inner loop
-    // Allow negative dopamine (punishment) to reverse STDP (Anti-Hebbian learning)
-    float ltp_mult = local_learning_rate * STDP_BASE_LTP_GAIN * local_dopamine;
-    float ltd_mult = local_learning_rate * STDP_BASE_LTD_GAIN * local_dopamine;
-
-    process_synapse(s, &neurons[s->source_id], &neurons[s->target_id], ltp_mult, ltd_mult, current_tick);
+    process_synapse(s, &neurons[s->source_id], &neurons[s->target_id], local_learning_rate, local_dopamine, current_tick);
 }
 
 // --- MACRO BIOLOGY SERVICES ---
@@ -775,14 +948,8 @@ __global__ void astrocyte_neurons_kernel(BaseNeuron* neurons, int count) {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= count) return;
     
-    BaseNeuron* n = &neurons[idx];
-    if (n->is_alive && n->energy_ATP < ASTROCYTE_CLEAN_THRESHOLD) {
-        n->energy_ATP += ASTROCYTE_ATP_SUPPLY;
-        if (n->energy_ATP > n->max_atp) {
-            n->energy_ATP = n->max_atp;
-        }
-    }
-    n->spikes_in_last_window = 0; // Reset homeostatic counter
+    // ATP supply is governed by the conservative 3D diffusive AstrocyteGrid; service only resets window counter.
+    neurons[idx].spikes_in_last_window = 0; // Reset homeostatic counter
 }
 
 __global__ void astrocyte_synapses_kernel(Synapse* synapses, int syn_count) {
@@ -844,14 +1011,8 @@ void launch_astrocyte_service(BaseNeuron* neurons, int count, Synapse* synapses,
     cudaDeviceSynchronize();
 #else
     for (int i = 0; i < count; i++) {
-        BaseNeuron* n = &neurons[i];
-        if (n->is_alive && n->energy_ATP < ASTROCYTE_CLEAN_THRESHOLD) {
-            n->energy_ATP += ASTROCYTE_ATP_SUPPLY;
-            if (n->energy_ATP > n->max_atp) {
-                n->energy_ATP = n->max_atp;
-            }
-        }
-        n->spikes_in_last_window = 0;
+        // ATP supply is governed by the conservative 3D diffusive AstrocyteGrid; service only resets window counter.
+        neurons[i].spikes_in_last_window = 0;
     }
     for (int i = 0; i < syn_count; i++) {
         Synapse* s = &synapses[i];
@@ -940,16 +1101,22 @@ extern "C" {
                 neuron->current_voltage = neuron->resting_voltage;
                 neuron->dead_ticks = 0;
                 neuron->death_reason = 0;
+                neuron->adaptation_w = 0.0f;
+                neuron->ema_firing_rate = 0.0f;
             }
             return;
         }
 
+        neuron->status_flags &= ~FLAG_IS_INHIBITED;
         neuron->spike_trace *= STDP_TRACE_DECAY;
         update_metabolism(neuron, env, current_tick);
         update_calcium(neuron, current_tick);
         evaluate_branches(neuron);
         
         neuron->current_voltage += get_thermal_noise(neuron->id, current_tick, env.thermal_noise_scale);
+        if (neuron->spikes_in_last_window > 0 && current_tick % SPIKE_WINDOW_RESET_TICKS == 0) {
+            neuron->spikes_in_last_window = 0;
+        }
     }
 
     void tick_neuron_spike_cpu(BaseNeuron* neuron, Environment env, uint32_t current_tick) {
@@ -971,10 +1138,13 @@ extern "C" {
                     neurons[i].current_voltage = neurons[i].resting_voltage;
                     neurons[i].dead_ticks = 0;
                     neurons[i].death_reason = 0;
+                    neurons[i].adaptation_w = 0.0f;
+                    neurons[i].ema_firing_rate = 0.0f;
                 }
                 continue;
             }
 
+            neurons[i].status_flags &= ~FLAG_IS_INHIBITED;
             neurons[i].spike_trace *= STDP_TRACE_DECAY;
             update_metabolism(&neurons[i], env, current_tick);
             update_calcium(&neurons[i], current_tick);
@@ -997,21 +1167,14 @@ extern "C" {
     }
     void tick_synapse_cpu(Synapse* synapse, BaseNeuron* neurons, Environment env, uint32_t current_tick) {
         if (synapse->weight < 0.0f) return;
-        
-        float ltp_mult = env.stdp_learning_rate * STDP_BASE_LTP_GAIN * env.dopamine_multiplier;
-        float ltd_mult = env.stdp_learning_rate * STDP_BASE_LTD_GAIN * env.dopamine_multiplier;
-        
-        process_synapse(synapse, &neurons[synapse->source_id], &neurons[synapse->target_id], ltp_mult, ltd_mult, current_tick);
+        process_synapse(synapse, &neurons[synapse->source_id], &neurons[synapse->target_id], env.stdp_learning_rate, env.dopamine_multiplier, current_tick);
     }
 
     void tick_synapses_cpu_batch(Synapse* synapses, int count, BaseNeuron* neurons, Environment env, uint32_t current_tick) {
-        float ltp_mult = env.stdp_learning_rate * STDP_BASE_LTP_GAIN * env.dopamine_multiplier;
-        float ltd_mult = env.stdp_learning_rate * STDP_BASE_LTD_GAIN * env.dopamine_multiplier;
-        
         for (int i = 0; i < count; i++) {
             Synapse* s = &synapses[i];
             if (s->weight < 0.0f) continue;
-            process_synapse(s, &neurons[s->source_id], &neurons[s->target_id], ltp_mult, ltd_mult, current_tick);
+            process_synapse(s, &neurons[s->source_id], &neurons[s->target_id], env.stdp_learning_rate, env.dopamine_multiplier, current_tick);
         }
     }
 }
@@ -1023,6 +1186,10 @@ void init_neuron(BaseNeuron* neuron, uint32_t id, NeuronType type, uint32_t seed
     neuron->spike_trace = 0.0f;
     neuron->predictive_ticks = 0; 
     neuron->external_input = 0.0f; // Default black pixel
+    neuron->adaptation_w = 0.0f;
+    neuron->ema_firing_rate = 0.0f;
+    neuron->total_in_weight = 0.0f;
+    neuron->threshold_offset = 0.0f;
     
     uint32_t local_seed = seed + id;
 
@@ -1086,6 +1253,8 @@ void init_neuron(BaseNeuron* neuron, uint32_t id, NeuronType type, uint32_t seed
     // Axonal delay is randomized slightly to create asynchronous propagation
     neuron->axonal_delay = (uint8_t)(get_gaussian(&local_seed, INIT_AXONAL_DELAY_MEAN, INIT_AXONAL_DELAY_STD));
     if (neuron->axonal_delay < MIN_AXONAL_DELAY) neuron->axonal_delay = MIN_AXONAL_DELAY; // Minimum 1 tick delay
+    neuron->phase_freq = DEFAULT_PHASE_FREQ;
+    neuron->astrocyte_id = 0;
     
     float x_f = get_gaussian(&local_seed, DEFAULT_COORD_CENTER, DEFAULT_COORD_VAR);
     float y_f = get_gaussian(&local_seed, DEFAULT_COORD_CENTER, DEFAULT_COORD_VAR);
@@ -1101,7 +1270,7 @@ void init_neuron(BaseNeuron* neuron, uint32_t id, NeuronType type, uint32_t seed
         neuron->branches[i].voltage = pack_voltage(NEURON_RESTING_VOLTAGE);
         neuron->branches[i].nmda_threshold = pack_voltage(DEFAULT_NMDA_THRESHOLD); // 20mV above resting
         neuron->branches[i].local_trace = 0;
-        neuron->branches[i]._pad = 0;
+        neuron->branches[i].local_inh_trace = 0;
     }
 }
 

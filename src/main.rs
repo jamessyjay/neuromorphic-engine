@@ -39,7 +39,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut save_path: Option<String> = None;
     let mut load_path: Option<String> = None;
     let mut eval_tier: Option<u8> = None;
-    let mut eval_out = String::from("reports/eval_phase0_baseline.json");
+    let mut eval_out = String::from("reports/eval_latest.json");
     
     if is_ui_test {
         parsed_ticks = 50_000;

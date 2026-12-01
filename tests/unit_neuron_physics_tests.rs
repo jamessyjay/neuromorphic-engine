@@ -109,14 +109,14 @@ fn test_phase_resonance_internal_clock() {
     target_async.internal_phase = 228; // 128 difference (perfect opposite)
     
     // Create synapses
-    let mut syn_sync = unsafe { std::mem::zeroed::<Synapse>() };
+    let mut syn_sync = Synapse::default();
     syn_sync.source_id = 0;
     syn_sync.target_id = 1;
     syn_sync.weight = 5.0;
     syn_sync.flags = 0x00; // Branch 0, excitatory
     syn_sync.neurotransmitter_buffer = 10.0;
     
-    let mut syn_async = unsafe { std::mem::zeroed::<Synapse>() };
+    let mut syn_async = Synapse::default();
     syn_async.source_id = 0;
     syn_async.target_id = 2;
     syn_async.weight = 5.0;
@@ -170,13 +170,13 @@ fn test_precise_stdp_targeted_dendritic_learning() {
     target.branches[1].branch_type = 1;
     
     // Setup synapses
-    let mut syn1 = unsafe { std::mem::zeroed::<Synapse>() };
+    let mut syn1 = Synapse::default();
     syn1.source_id = 0;
     syn1.target_id = 2;
     syn1.weight = 2.0;
     syn1.flags = 0x00; // Branch 0, excitatory
     
-    let mut syn2 = unsafe { std::mem::zeroed::<Synapse>() };
+    let mut syn2 = Synapse::default();
     syn2.source_id = 1;
     syn2.target_id = 2;
     syn2.weight = 2.0;

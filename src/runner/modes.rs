@@ -37,6 +37,8 @@ pub fn get_gaussian(rng: &mut rand::rngs::ThreadRng, mu: f32, sigma: f32) -> f32
 pub fn get_visual_state(n: &crate::engine::ffi::BaseNeuron, tick: u32, atp_pct: f32) -> f32 {
     let is_spiking_now = n.current_voltage > n.activation_threshold;
     let spiked_recently = tick.saturating_sub(n.last_spike_tick) < VISUAL_SPIKE_PERSISTENCE_TICKS;
+    let is_photoreceptor_lit =
+        n.type_ == NeuronType::Photoreceptor as u8 && n.external_input > VISUAL_PHOTORECEPTOR_ACTIVE_THRESHOLD;
     
     if n.is_alive == 0 {
         match n.death_reason {
@@ -45,7 +47,7 @@ pub fn get_visual_state(n: &crate::engine::ffi::BaseNeuron, tick: u32, atp_pct: 
             4 => 4.0, // Metabolic Shutdown (Dark Blue/Black)
             _ => 5.0, // Regenerating/Other (Green)
         }
-    } else if is_spiking_now || spiked_recently { 
+    } else if is_spiking_now || spiked_recently || is_photoreceptor_lit { 
         1.0 
     } else if n.death_reason == 4 || atp_pct < crate::engine::constants::VISUAL_LOW_ATP_THRESHOLD { 
         2.0 
@@ -678,12 +680,10 @@ pub fn run_spatial_summation_test() -> Result<(), Box<dyn std::error::Error>> {
     graph.synapses.clear();
     graph.neurons[target as usize].current_voltage = -70.0;
     graph.neurons[target as usize].branches[1] = crate::engine::ffi::Compartment {
-        branch_type: 1,
-        refractory_timer: 0,
+        branch_type: BRANCH_TYPE_BASAL,
         voltage: ZERO_VOLTAGE_PACKED,
         nmda_threshold: NMDA_THRESHOLD_PACKED,
-        local_trace: 0,
-            _pad: 0,
+        ..Default::default()
     };
     for i in 0..8usize {
         if i != 1 { graph.neurons[target as usize].branches[i].voltage = ZERO_VOLTAGE_PACKED; }
@@ -713,12 +713,10 @@ pub fn run_passive_leak_test() -> Result<(), Box<dyn std::error::Error>> {
     graph.neurons[target as usize].current_voltage = -70.0;
     
     graph.neurons[target as usize].branches[1] = crate::engine::ffi::Compartment {
-        branch_type: 1,
-        refractory_timer: 0,
+        branch_type: BRANCH_TYPE_BASAL,
         voltage: ZERO_VOLTAGE_PACKED,
         nmda_threshold: VOLTAGE_50_PACKED,
-        local_trace: 0,
-            _pad: 0,
+        ..Default::default()
     };
     let env = Environment {
         global_oxygen_level: 1.0,
@@ -1107,12 +1105,7 @@ pub async fn run_bench_scaling() -> Result<(), Box<dyn std::error::Error>> {
                 source_id: (i % size) as u32,
                 target_id: ((i + 1) % size) as u32,
                 weight: 1.0,
-                neurotransmitter_buffer: 0.0,
-                last_activation_tick: 0,
-                ticks_below_threshold: 0,
-                ticks_until_delivery: 0,
-                flags: 0,
-                _padding: [0; 2],
+                ..Default::default()
             });
         }
         
@@ -1169,12 +1162,7 @@ pub async fn run_bench_io() -> Result<(), Box<dyn std::error::Error>> {
             source_id: (i % size) as u32,
             target_id: ((i + 1) % size) as u32,
             weight: 1.0,
-            neurotransmitter_buffer: 0.0,
-            last_activation_tick: 0,
-            ticks_below_threshold: 0,
-            ticks_until_delivery: 0,
-            flags: 0,
-            _padding: [0; 2],
+            ..Default::default()
         });
     }
     
@@ -1239,12 +1227,7 @@ pub async fn run_ui_test(tx: Option<tokio::sync::broadcast::Sender<String>>, sha
             source_id: src as u32,
             target_id: tgt as u32,
             weight: UI_TEST_SYNAPSE_WEIGHT,
-            neurotransmitter_buffer: 0.0,
-            last_activation_tick: 0,
-            ticks_below_threshold: 0,
-            ticks_until_delivery: 0,
-            flags: 0,
-            _padding: [0; 2],
+            ..Default::default()
         });
     }
     let env = Environment {
@@ -1752,7 +1735,7 @@ pub async fn run_mnist_mode(
         
         // Run astrocyte service & export metrics every 100 ticks
         if current_tick > 0 && current_tick % 100 == 0 {
-            graph.run_astrocyte_service(&env); // B15: Reset spikes_in_last_window and maintain ATP/cleft homeostasis
+            graph.run_astrocyte_service(&env); // B15: Reset spikes_in_last_window and clean synaptic cleft (ATP governed by AstrocyteGrid)
             let correct_count = correct_guesses_history.iter().filter(|&&c| c).count();
             let accuracy = if correct_guesses_history.len() > 0 {
                 (correct_count as f32 / correct_guesses_history.len() as f32) * 100.0
@@ -1853,4 +1836,39 @@ pub async fn run_mnist_mode(
     graph.print_synaptic_diagnostics();
     
     Ok(())
+}
+
+#[cfg(test)]
+mod modes_tests {
+    use super::get_visual_state;
+    use crate::engine::ffi::NeuronType;
+    use crate::network::graph::NetworkGraph;
+
+    #[test]
+    fn test_get_visual_state_photoreceptor_projection() {
+        let mut graph = NetworkGraph::new();
+        let p_id = graph.add_neuron(NeuronType::Photoreceptor) as usize;
+        let py_id = graph.add_neuron(NeuronType::Pyramidal) as usize;
+
+        graph.neurons[p_id].external_input = 0.0;
+        assert_eq!(
+            get_visual_state(&graph.neurons[p_id], 100, 100.0),
+            0.0,
+            "Dark photoreceptor must stay base color"
+        );
+
+        graph.neurons[p_id].external_input = 0.5;
+        assert_eq!(
+            get_visual_state(&graph.neurons[p_id], 100, 100.0),
+            1.0,
+            "Lit photoreceptor must highlight active in UI"
+        );
+
+        graph.neurons[py_id].external_input = 0.5;
+        assert_eq!(
+            get_visual_state(&graph.neurons[py_id], 100, 100.0),
+            0.0,
+            "Non-photoreceptor visual state must remain unchanged"
+        );
+    }
 }

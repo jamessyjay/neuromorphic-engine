@@ -156,12 +156,17 @@ fn test_tier0_eval_catches_bad_env_and_passes_clean_gate1() {
     let clean_scorecard = run_eval_tier(0, &physical_env(), "data", None).unwrap();
     assert!(clean_scorecard.anti_cheat.passed, "Expected clean env to pass anti-cheat: {:?}", clean_scorecard.anti_cheat.violations);
     assert_eq!(clean_scorecard.anti_cheat.violations.len(), 0);
-    assert!((clean_scorecard.total_score - 17.0).abs() < 1e-6, "Expected Tier 0 Gate 1 score 17.0, got {}", clean_scorecard.total_score);
+    assert!((clean_scorecard.total_score - 32.0).abs() < 1e-6, "Expected Tier 0 Gate 2 score 32.0, got {}", clean_scorecard.total_score);
 
     let axis1 = &clean_scorecard.axes[0];
     assert_eq!(axis1.id, 1);
     assert!(axis1.passed, "Expected Axis 1 to pass Gate 1: {:?}", axis1.metrics);
     assert!((axis1.earned_points - 15.0).abs() < 1e-6);
+
+    let axis2 = &clean_scorecard.axes[1];
+    assert_eq!(axis2.id, 2);
+    assert!(axis2.passed, "Expected Axis 2 to pass Gate 2: {:?}", axis2.metrics);
+    assert!((axis2.earned_points - 15.0).abs() < 1e-6);
 
     let axis3 = &clean_scorecard.axes[2];
     assert_eq!(axis3.id, 3);

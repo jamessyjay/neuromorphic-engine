@@ -37,11 +37,9 @@ fn test_spatial_summation_basal() {
     graph.neurons[id as usize].active_branches_mask |= 1 << 1;
     graph.neurons[id as usize].branches[1] = Compartment {
         branch_type: 1, // Basal
-        refractory_timer: 0,
         voltage: pack_voltage(-70.0),
         nmda_threshold: pack_voltage(50.0), // High threshold to avoid NMDA spike
-        local_trace: 0,
-            _pad: 0,
+        ..Default::default()
     };
     
     let initial_voltage = graph.neurons[id as usize].current_voltage;
@@ -77,11 +75,9 @@ fn test_nmda_spike_trigger() {
     graph.neurons[id as usize].active_branches_mask |= 1 << 0;
     graph.neurons[id as usize].branches[0] = Compartment {
         branch_type: 1, // Any branch type > 0 works
-        refractory_timer: 0,
         voltage: pack_voltage(-70.0),
         nmda_threshold: pack_voltage(20.0), // Threshold = 20
-        local_trace: 0,
-            _pad: 0,
+        ..Default::default()
     };
     
     // Send a signal above threshold to Proximal branch (0) so it triggers massive somatic voltage
@@ -101,21 +97,17 @@ fn test_branch_isolation() {
     graph.neurons[id as usize].active_branches_mask |= 1 << 1;
     graph.neurons[id as usize].branches[1] = Compartment {
         branch_type: 1,
-        refractory_timer: 0,
         voltage: pack_voltage(50.0),
         nmda_threshold: pack_voltage(100.0),
-        local_trace: 0,
-            _pad: 0,
+        ..Default::default()
     };
     
     graph.neurons[id as usize].active_branches_mask |= 1 << 2;
     graph.neurons[id as usize].branches[2] = Compartment {
         branch_type: 1,
-        refractory_timer: 0,
         voltage: pack_voltage(-70.0),
         nmda_threshold: pack_voltage(100.0),
-        local_trace: 0,
-            _pad: 0,
+        ..Default::default()
     };
     
     graph.tick(1, env.clone());
@@ -146,21 +138,17 @@ fn test_trunk_vs_tuft_penalty() {
     graph_trunk.neurons[id_trunk as usize].active_branches_mask |= 1 << 1;
     graph_trunk.neurons[id_trunk as usize].branches[1] = Compartment {
         branch_type: 2, // Trunk
-        refractory_timer: 0,
         voltage: pack_voltage(10.0),
         nmda_threshold: pack_voltage(100.0),
-        local_trace: 0,
-            _pad: 0,
+        ..Default::default()
     };
     
     graph_tuft.neurons[id_tuft as usize].active_branches_mask |= 1 << 1;
     graph_tuft.neurons[id_tuft as usize].branches[1] = Compartment {
         branch_type: 3, // Tuft
-        refractory_timer: 0,
         voltage: pack_voltage(10.0),
         nmda_threshold: pack_voltage(100.0),
-        local_trace: 0,
-            _pad: 0,
+        ..Default::default()
     };
     
     graph_trunk.tick(1, env.clone());
@@ -182,11 +170,9 @@ fn test_branch_refractory_period() {
     graph.neurons[id as usize].active_branches_mask |= 1 << 1;
     graph.neurons[id as usize].branches[1] = Compartment {
         branch_type: 1,
-        refractory_timer: 0,
         voltage: pack_voltage(50.0),
         nmda_threshold: pack_voltage(20.0), // Force NMDA spike
-        local_trace: 0,
-            _pad: 0,
+        ..Default::default()
     };
     
     graph.tick(1, env.clone()); // NMDA spike happens here
@@ -214,11 +200,9 @@ fn test_passive_leak_diffusion() {
     graph.neurons[id as usize].active_branches_mask |= 1 << 1;
     graph.neurons[id as usize].branches[1] = Compartment {
         branch_type: 1,
-        refractory_timer: 0,
         voltage: pack_voltage(10.0), 
         nmda_threshold: pack_voltage(100.0),
-        local_trace: 0,
-            _pad: 0,
+        ..Default::default()
     };
     
     graph.tick(1, env.clone());
@@ -265,12 +249,8 @@ fn test_dendritic_role_separation() {
         source_id: 0,
         target_id: 2,
         weight: 0.5,
-        neurotransmitter_buffer: 0.0,
-        last_activation_tick: 0,
-        ticks_below_threshold: 0,
-        ticks_until_delivery: 0,
         flags: 2, // Branch 2 (Proximal)
-        _padding: [0; 2],
+        ..Default::default()
     });
 
     // Connect Source 1 to Distal (Branch 6)
@@ -278,12 +258,8 @@ fn test_dendritic_role_separation() {
         source_id: 1,
         target_id: 2,
         weight: 0.5,
-        neurotransmitter_buffer: 0.0,
-        last_activation_tick: 0,
-        ticks_below_threshold: 0,
-        ticks_until_delivery: 0,
         flags: 6, // Branch 6 (Distal)
-        _padding: [0; 2],
+        ..Default::default()
     });
 
     graph.optimize_memory_layout();

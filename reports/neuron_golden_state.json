@@ -2,8 +2,8 @@
   {
     "tick": 1,
     "soma_v": -69.11626,
-    "dyn_thresh": -52.143227,
-    "atp": 103.04159,
+    "dyn_thresh": -52.14262,
+    "atp": 103.03909,
     "internal_phase": 1,
     "port0_v": -70.0,
     "trace0": 0
@@ -11,8 +11,8 @@
   {
     "tick": 2,
     "soma_v": -68.72104,
-    "dyn_thresh": -52.14311,
-    "atp": 103.0411,
+    "dyn_thresh": -52.141903,
+    "atp": 103.03614,
     "internal_phase": 2,
     "port0_v": -70.0,
     "trace0": 0
@@ -20,8 +20,8 @@
   {
     "tick": 3,
     "soma_v": -69.895454,
-    "dyn_thresh": -52.142994,
-    "atp": 103.04063,
+    "dyn_thresh": -52.141197,
+    "atp": 103.033226,
     "internal_phase": 3,
     "port0_v": -70.0,
     "trace0": 0
@@ -29,8 +29,8 @@
   {
     "tick": 4,
     "soma_v": -70.95658,
-    "dyn_thresh": -52.142883,
-    "atp": 103.04017,
+    "dyn_thresh": -52.140503,
+    "atp": 103.03036,
     "internal_phase": 4,
     "port0_v": -70.0,
     "trace0": 0
@@ -38,8 +38,8 @@
   {
     "tick": 5,
     "soma_v": -70.80497,
-    "dyn_thresh": -52.142773,
-    "atp": 103.03972,
+    "dyn_thresh": -52.139816,
+    "atp": 103.02753,
     "internal_phase": 5,
     "port0_v": 15.0,
     "trace0": 0
@@ -47,8 +47,8 @@
   {
     "tick": 6,
     "soma_v": -70.90335,
-    "dyn_thresh": -52.142666,
-    "atp": 103.03928,
+    "dyn_thresh": -52.139137,
+    "atp": 103.02474,
     "internal_phase": 6,
     "port0_v": 15.0,
     "trace0": 0
@@ -56,8 +56,8 @@
   {
     "tick": 7,
     "soma_v": -70.244194,
-    "dyn_thresh": -52.142567,
-    "atp": 103.038864,
+    "dyn_thresh": -52.138474,
+    "atp": 103.021996,
     "internal_phase": 7,
     "port0_v": 15.0,
     "trace0": 0
@@ -65,8 +65,8 @@
   {
     "tick": 8,
     "soma_v": -69.82073,
-    "dyn_thresh": -52.142464,
-    "atp": 103.03845,
+    "dyn_thresh": -52.137817,
+    "atp": 103.01929,
     "internal_phase": 8,
     "port0_v": 15.0,
     "trace0": 0
@@ -74,8 +74,8 @@
   {
     "tick": 9,
     "soma_v": -70.615944,
-    "dyn_thresh": -52.14237,
-    "atp": 103.038055,
+    "dyn_thresh": -52.13717,
+    "atp": 103.016624,
     "internal_phase": 9,
     "port0_v": 15.0,
     "trace0": 0
@@ -83,8 +83,8 @@
   {
     "tick": 10,
     "soma_v": -71.10295,
-    "dyn_thresh": -52.142277,
-    "atp": 103.03767,
+    "dyn_thresh": -52.13653,
+    "atp": 103.014,
     "internal_phase": 10,
     "port0_v": 15.0,
     "trace0": 0
@@ -92,8 +92,8 @@
   {
     "tick": 11,
     "soma_v": -70.63307,
-    "dyn_thresh": -52.142185,
-    "atp": 103.03729,
+    "dyn_thresh": -52.135906,
+    "atp": 103.01141,
     "internal_phase": 11,
     "port0_v": 15.0,
     "trace0": 0
@@ -101,8 +101,8 @@
   {
     "tick": 12,
     "soma_v": -70.9177,
-    "dyn_thresh": -52.142094,
-    "atp": 103.03693,
+    "dyn_thresh": -52.13529,
+    "atp": 103.008865,
     "internal_phase": 12,
     "port0_v": 15.0,
     "trace0": 0
@@ -110,8 +110,8 @@
   {
     "tick": 13,
     "soma_v": -70.25676,
-    "dyn_thresh": -52.14201,
-    "atp": 103.036575,
+    "dyn_thresh": -52.134678,
+    "atp": 103.00635,
     "internal_phase": 13,
     "port0_v": 15.0,
     "trace0": 0
@@ -119,8 +119,8 @@
   {
     "tick": 14,
     "soma_v": -71.0912,
-    "dyn_thresh": -52.141926,
-    "atp": 103.03623,
+    "dyn_thresh": -52.134075,
+    "atp": 103.00387,
     "internal_phase": 14,
     "port0_v": 15.0,
     "trace0": 0
@@ -128,8 +128,8 @@
   {
     "tick": 15,
     "soma_v": -70.03196,
-    "dyn_thresh": -52.141846,
-    "atp": 103.0359,
+    "dyn_thresh": -52.133484,
+    "atp": 103.00143,
     "internal_phase": 15,
     "port0_v": 15.0,
     "trace0": 0
@@ -137,8 +137,8 @@
   {
     "tick": 16,
     "soma_v": -69.68819,
-    "dyn_thresh": -52.14177,
-    "atp": 103.035576,
+    "dyn_thresh": -52.1329,
+    "atp": 102.99902,
     "internal_phase": 16,
     "port0_v": 15.0,
     "trace0": 0
@@ -146,8 +146,8 @@
   {
     "tick": 17,
     "soma_v": -70.713715,
-    "dyn_thresh": -52.141693,
-    "atp": 103.03526,
+    "dyn_thresh": -52.132324,
+    "atp": 102.99665,
     "internal_phase": 17,
     "port0_v": 15.0,
     "trace0": 0
@@ -155,8 +155,8 @@
   {
     "tick": 18,
     "soma_v": -69.62,
-    "dyn_thresh": -52.141617,
-    "atp": 103.03496,
+    "dyn_thresh": -52.131756,
+    "atp": 102.994316,
     "internal_phase": 18,
     "port0_v": 15.0,
     "trace0": 0
@@ -164,8 +164,8 @@
   {
     "tick": 19,
     "soma_v": -69.572586,
-    "dyn_thresh": -52.141544,
-    "atp": 103.03466,
+    "dyn_thresh": -52.1312,
+    "atp": 102.99201,
     "internal_phase": 19,
     "port0_v": 15.0,
     "trace0": 0
@@ -173,8 +173,8 @@
   {
     "tick": 20,
     "soma_v": -69.36256,
-    "dyn_thresh": -52.141476,
-    "atp": 103.03437,
+    "dyn_thresh": -52.13065,
+    "atp": 102.989746,
     "internal_phase": 20,
     "port0_v": 15.0,
     "trace0": 0
@@ -182,8 +182,8 @@
   {
     "tick": 21,
     "soma_v": -70.333725,
-    "dyn_thresh": -52.141407,
-    "atp": 103.03409,
+    "dyn_thresh": -52.130108,
+    "atp": 102.98751,
     "internal_phase": 21,
     "port0_v": 15.0,
     "trace0": 0
@@ -191,8 +191,8 @@
   {
     "tick": 22,
     "soma_v": -70.91761,
-    "dyn_thresh": -52.141342,
-    "atp": 103.03382,
+    "dyn_thresh": -52.12957,
+    "atp": 102.985306,
     "internal_phase": 22,
     "port0_v": 15.0,
     "trace0": 0
@@ -200,8 +200,8 @@
   {
     "tick": 23,
     "soma_v": -71.559845,
-    "dyn_thresh": -52.141277,
-    "atp": 103.03356,
+    "dyn_thresh": -52.129044,
+    "atp": 102.98313,
     "internal_phase": 23,
     "port0_v": 15.0,
     "trace0": 0
@@ -209,8 +209,8 @@
   {
     "tick": 24,
     "soma_v": -71.2214,
-    "dyn_thresh": -52.141216,
-    "atp": 103.03331,
+    "dyn_thresh": -52.128525,
+    "atp": 102.98099,
     "internal_phase": 24,
     "port0_v": 15.0,
     "trace0": 0
@@ -218,8 +218,8 @@
   {
     "tick": 25,
     "soma_v": -71.64833,
-    "dyn_thresh": -52.14116,
-    "atp": 103.033066,
+    "dyn_thresh": -52.128014,
+    "atp": 102.97888,
     "internal_phase": 25,
     "port0_v": 15.0,
     "trace0": 0
@@ -227,8 +227,8 @@
   {
     "tick": 26,
     "soma_v": -72.549065,
-    "dyn_thresh": -52.1411,
-    "atp": 103.03282,
+    "dyn_thresh": -52.12751,
+    "atp": 102.97681,
     "internal_phase": 26,
     "port0_v": 15.0,
     "trace0": 0
@@ -236,8 +236,8 @@
   {
     "tick": 27,
     "soma_v": -72.16449,
-    "dyn_thresh": -52.14104,
-    "atp": 103.032585,
+    "dyn_thresh": -52.127014,
+    "atp": 102.97476,
     "internal_phase": 27,
     "port0_v": 15.0,
     "trace0": 0
@@ -245,8 +245,8 @@
   {
     "tick": 28,
     "soma_v": -71.41425,
-    "dyn_thresh": -52.140987,
-    "atp": 103.03236,
+    "dyn_thresh": -52.126522,
+    "atp": 102.97274,
     "internal_phase": 28,
     "port0_v": 15.0,
     "trace0": 0
@@ -254,8 +254,8 @@
   {
     "tick": 29,
     "soma_v": -70.33546,
-    "dyn_thresh": -52.140934,
-    "atp": 103.032135,
+    "dyn_thresh": -52.126038,
+    "atp": 102.97075,
     "internal_phase": 29,
     "port0_v": 15.0,
     "trace0": 0
@@ -263,8 +263,8 @@
   {
     "tick": 30,
     "soma_v": -69.665,
-    "dyn_thresh": -52.14088,
-    "atp": 103.03192,
+    "dyn_thresh": -52.125565,
+    "atp": 102.96879,
     "internal_phase": 30,
     "port0_v": 15.0,
     "trace0": 0
@@ -272,8 +272,8 @@
   {
     "tick": 31,
     "soma_v": -68.78944,
-    "dyn_thresh": -52.14083,
-    "atp": 103.031715,
+    "dyn_thresh": -52.125095,
+    "atp": 102.96686,
     "internal_phase": 31,
     "port0_v": 15.0,
     "trace0": 0
@@ -281,8 +281,8 @@
   {
     "tick": 32,
     "soma_v": -69.847244,
-    "dyn_thresh": -52.14078,
-    "atp": 103.03152,
+    "dyn_thresh": -52.124634,
+    "atp": 102.96496,
     "internal_phase": 32,
     "port0_v": 15.0,
     "trace0": 0
@@ -290,8 +290,8 @@
   {
     "tick": 33,
     "soma_v": -70.345695,
-    "dyn_thresh": -52.140736,
-    "atp": 103.03132,
+    "dyn_thresh": -52.12418,
+    "atp": 102.96308,
     "internal_phase": 33,
     "port0_v": 15.0,
     "trace0": 0
@@ -299,8 +299,8 @@
   {
     "tick": 34,
     "soma_v": -70.57938,
-    "dyn_thresh": -52.14069,
-    "atp": 103.03113,
+    "dyn_thresh": -52.12373,
+    "atp": 102.961235,
     "internal_phase": 34,
     "port0_v": 15.0,
     "trace0": 0
@@ -308,8 +308,8 @@
   {
     "tick": 35,
     "soma_v": -69.96683,
-    "dyn_thresh": -52.140644,
-    "atp": 103.030945,
+    "dyn_thresh": -52.123287,
+    "atp": 102.95941,
     "internal_phase": 35,
     "port0_v": 15.0,
     "trace0": 0
@@ -317,8 +317,8 @@
   {
     "tick": 36,
     "soma_v": -70.66817,
-    "dyn_thresh": -52.140602,
-    "atp": 103.03077,
+    "dyn_thresh": -52.122852,
+    "atp": 102.95762,
     "internal_phase": 36,
     "port0_v": 15.0,
     "trace0": 0
@@ -326,8 +326,8 @@
   {
     "tick": 37,
     "soma_v": -70.564865,
-    "dyn_thresh": -52.14056,
-    "atp": 103.030594,
+    "dyn_thresh": -52.122425,
+    "atp": 102.95585,
     "internal_phase": 37,
     "port0_v": 15.0,
     "trace0": 0
@@ -335,8 +335,8 @@
   {
     "tick": 38,
     "soma_v": -69.4985,
-    "dyn_thresh": -52.14052,
-    "atp": 103.030426,
+    "dyn_thresh": -52.122,
+    "atp": 102.95411,
     "internal_phase": 38,
     "port0_v": 15.0,
     "trace0": 0
@@ -344,8 +344,8 @@
   {
     "tick": 39,
     "soma_v": -68.41736,
-    "dyn_thresh": -52.14048,
-    "atp": 103.030266,
+    "dyn_thresh": -52.121586,
+    "atp": 102.95239,
     "internal_phase": 39,
     "port0_v": 15.0,
     "trace0": 0
@@ -353,8 +353,8 @@
   {
     "tick": 40,
     "soma_v": -69.40246,
-    "dyn_thresh": -52.14044,
-    "atp": 103.030106,
+    "dyn_thresh": -52.121178,
+    "atp": 102.9507,
     "internal_phase": 40,
     "port0_v": 15.0,
     "trace0": 0
@@ -362,8 +362,8 @@
   {
     "tick": 41,
     "soma_v": -69.63493,
-    "dyn_thresh": -52.140404,
-    "atp": 103.02995,
+    "dyn_thresh": -52.12077,
+    "atp": 102.94903,
     "internal_phase": 41,
     "port0_v": 15.0,
     "trace0": 0
@@ -371,8 +371,8 @@
   {
     "tick": 42,
     "soma_v": -69.15143,
-    "dyn_thresh": -52.140366,
-    "atp": 103.0298,
+    "dyn_thresh": -52.120373,
+    "atp": 102.94739,
     "internal_phase": 42,
     "port0_v": 15.0,
     "trace0": 0
@@ -380,8 +380,8 @@
   {
     "tick": 43,
     "soma_v": -69.57876,
-    "dyn_thresh": -52.14033,
-    "atp": 103.029655,
+    "dyn_thresh": -52.11998,
+    "atp": 102.94577,
     "internal_phase": 43,
     "port0_v": 15.0,
     "trace0": 0
@@ -389,8 +389,8 @@
   {
     "tick": 44,
     "soma_v": -69.89075,
-    "dyn_thresh": -52.140297,
-    "atp": 103.02951,
+    "dyn_thresh": -52.11959,
+    "atp": 102.944176,
     "internal_phase": 44,
     "port0_v": 15.0,
     "trace0": 0
@@ -398,8 +398,8 @@
   {
     "tick": 45,
     "soma_v": -69.41595,
-    "dyn_thresh": -52.140263,
-    "atp": 103.02937,
+    "dyn_thresh": -52.119213,
+    "atp": 102.942604,
     "internal_phase": 45,
     "port0_v": 15.0,
     "trace0": 0
@@ -407,8 +407,8 @@
   {
     "tick": 46,
     "soma_v": -68.80119,
-    "dyn_thresh": -52.140232,
-    "atp": 103.02924,
+    "dyn_thresh": -52.118835,
+    "atp": 102.941055,
     "internal_phase": 46,
     "port0_v": 15.0,
     "trace0": 0
@@ -416,8 +416,8 @@
   {
     "tick": 47,
     "soma_v": -69.436844,
-    "dyn_thresh": -52.1402,
-    "atp": 103.02911,
+    "dyn_thresh": -52.118465,
+    "atp": 102.93953,
     "internal_phase": 47,
     "port0_v": 15.0,
     "trace0": 0
@@ -425,8 +425,8 @@
   {
     "tick": 48,
     "soma_v": -69.91623,
-    "dyn_thresh": -52.14017,
-    "atp": 103.02899,
+    "dyn_thresh": -52.1181,
+    "atp": 102.93803,
     "internal_phase": 48,
     "port0_v": 15.0,
     "trace0": 0
@@ -434,8 +434,8 @@
   {
     "tick": 49,
     "soma_v": -70.53306,
-    "dyn_thresh": -52.14014,
-    "atp": 103.02887,
+    "dyn_thresh": -52.11774,
+    "atp": 102.93655,
     "internal_phase": 49,
     "port0_v": 15.0,
     "trace0": 0
@@ -443,8 +443,8 @@
   {
     "tick": 50,
     "soma_v": -71.21357,
-    "dyn_thresh": -52.14011,
-    "atp": 103.02875,
+    "dyn_thresh": -52.117386,
+    "atp": 102.93508,
     "internal_phase": 50,
     "port0_v": 15.0,
     "trace0": 0
@@ -452,8 +452,8 @@
   {
     "tick": 51,
     "soma_v": -69.993965,
-    "dyn_thresh": -52.140083,
-    "atp": 103.02863,
+    "dyn_thresh": -52.117035,
+    "atp": 102.93364,
     "internal_phase": 51,
     "port0_v": 15.0,
     "trace0": 0
@@ -461,8 +461,8 @@
   {
     "tick": 52,
     "soma_v": -70.76053,
-    "dyn_thresh": -52.140057,
-    "atp": 103.02852,
+    "dyn_thresh": -52.11669,
+    "atp": 102.93222,
     "internal_phase": 52,
     "port0_v": 15.0,
     "trace0": 0
@@ -470,8 +470,8 @@
   {
     "tick": 53,
     "soma_v": -69.926636,
-    "dyn_thresh": -52.14003,
-    "atp": 103.02841,
+    "dyn_thresh": -52.116352,
+    "atp": 102.930824,
     "internal_phase": 53,
     "port0_v": 15.0,
     "trace0": 0
@@ -479,8 +479,8 @@
   {
     "tick": 54,
     "soma_v": -69.99135,
-    "dyn_thresh": -52.140003,
-    "atp": 103.028305,
+    "dyn_thresh": -52.11602,
+    "atp": 102.92944,
     "internal_phase": 54,
     "port0_v": 15.0,
     "trace0": 0
@@ -488,8 +488,8 @@
   {
     "tick": 55,
     "soma_v": -69.08429,
-    "dyn_thresh": -52.13998,
-    "atp": 103.028206,
+    "dyn_thresh": -52.11569,
+    "atp": 102.928085,
     "internal_phase": 55,
     "port0_v": 15.0,
     "trace0": 0
@@ -497,8 +497,8 @@
   {
     "tick": 56,
     "soma_v": -69.40685,
-    "dyn_thresh": -52.139957,
-    "atp": 103.02811,
+    "dyn_thresh": -52.115364,
+    "atp": 102.92675,
     "internal_phase": 56,
     "port0_v": 15.0,
     "trace0": 0
@@ -506,8 +506,8 @@
   {
     "tick": 57,
     "soma_v": -69.89662,
-    "dyn_thresh": -52.13993,
-    "atp": 103.02801,
+    "dyn_thresh": -52.115044,
+    "atp": 102.92543,
     "internal_phase": 57,
     "port0_v": 15.0,
     "trace0": 0
@@ -515,8 +515,8 @@
   {
     "tick": 58,
     "soma_v": -68.96422,
-    "dyn_thresh": -52.139908,
-    "atp": 103.027916,
+    "dyn_thresh": -52.11473,
+    "atp": 102.92413,
     "internal_phase": 58,
     "port0_v": 15.0,
     "trace0": 0
@@ -524,8 +524,8 @@
   {
     "tick": 59,
     "soma_v": -68.23463,
-    "dyn_thresh": -52.13989,
-    "atp": 103.027824,
+    "dyn_thresh": -52.114418,
+    "atp": 102.92285,
     "internal_phase": 59,
     "port0_v": 15.0,
     "trace0": 0
@@ -533,8 +533,8 @@
   {
     "tick": 60,
     "soma_v": -67.822815,
-    "dyn_thresh": -52.139866,
-    "atp": 103.02773,
+    "dyn_thresh": -52.114113,
+    "atp": 102.92159,
     "internal_phase": 60,
     "port0_v": 15.0,
     "trace0": 0
@@ -542,8 +542,8 @@
   {
     "tick": 61,
     "soma_v": -68.912926,
-    "dyn_thresh": -52.139843,
-    "atp": 103.02765,
+    "dyn_thresh": -52.11381,
+    "atp": 102.92035,
     "internal_phase": 61,
     "port0_v": 15.0,
     "trace0": 0
@@ -551,8 +551,8 @@
   {
     "tick": 62,
     "soma_v": -68.20541,
-    "dyn_thresh": -52.139824,
-    "atp": 103.027565,
+    "dyn_thresh": -52.113514,
+    "atp": 102.91912,
     "internal_phase": 62,
     "port0_v": 15.0,
     "trace0": 0
@@ -560,8 +560,8 @@
   {
     "tick": 63,
     "soma_v": -69.09659,
-    "dyn_thresh": -52.139805,
-    "atp": 103.02748,
+    "dyn_thresh": -52.11322,
+    "atp": 102.917915,
     "internal_phase": 63,
     "port0_v": 15.0,
     "trace0": 0
@@ -569,8 +569,8 @@
   {
     "tick": 64,
     "soma_v": -68.70953,
-    "dyn_thresh": -52.139786,
-    "atp": 103.027405,
+    "dyn_thresh": -52.112934,
+    "atp": 102.916725,
     "internal_phase": 64,
     "port0_v": 15.0,
     "trace0": 0
@@ -578,8 +578,8 @@
   {
     "tick": 65,
     "soma_v": -68.8924,
-    "dyn_thresh": -52.139767,
-    "atp": 103.02733,
+    "dyn_thresh": -52.112648,
+    "atp": 102.91555,
     "internal_phase": 65,
     "port0_v": 15.0,
     "trace0": 0
@@ -587,8 +587,8 @@
   {
     "tick": 66,
     "soma_v": -69.76009,
-    "dyn_thresh": -52.139748,
-    "atp": 103.02725,
+    "dyn_thresh": -52.112366,
+    "atp": 102.91439,
     "internal_phase": 66,
     "port0_v": 15.0,
     "trace0": 0
@@ -596,8 +596,8 @@
   {
     "tick": 67,
     "soma_v": -69.168724,
-    "dyn_thresh": -52.139732,
-    "atp": 103.02718,
+    "dyn_thresh": -52.11209,
+    "atp": 102.91325,
     "internal_phase": 67,
     "port0_v": 15.0,
     "trace0": 0
@@ -605,8 +605,8 @@
   {
     "tick": 68,
     "soma_v": -69.21563,
-    "dyn_thresh": -52.139717,
-    "atp": 103.027115,
+    "dyn_thresh": -52.111816,
+    "atp": 102.91213,
     "internal_phase": 68,
     "port0_v": 15.0,
     "trace0": 0
@@ -614,8 +614,8 @@
   {
     "tick": 69,
     "soma_v": -68.38873,
-    "dyn_thresh": -52.139698,
-    "atp": 103.02705,
+    "dyn_thresh": -52.11155,
+    "atp": 102.911026,
     "internal_phase": 69,
     "port0_v": 15.0,
     "trace0": 0
@@ -623,8 +623,8 @@
   {
     "tick": 70,
     "soma_v": -67.756065,
-    "dyn_thresh": -52.139683,
-    "atp": 103.02698,
+    "dyn_thresh": -52.111286,
+    "atp": 102.909935,
     "internal_phase": 70,
     "port0_v": 15.0,
     "trace0": 0
@@ -632,8 +632,8 @@
   {
     "tick": 71,
     "soma_v": -68.1075,
-    "dyn_thresh": -52.139668,
-    "atp": 103.02692,
+    "dyn_thresh": -52.111023,
+    "atp": 102.90886,
     "internal_phase": 71,
     "port0_v": 15.0,
     "trace0": 0
@@ -641,8 +641,8 @@
   {
     "tick": 72,
     "soma_v": -69.147255,
-    "dyn_thresh": -52.139652,
-    "atp": 103.026855,
+    "dyn_thresh": -52.110767,
+    "atp": 102.9078,
     "internal_phase": 72,
     "port0_v": 15.0,
     "trace0": 0
@@ -650,8 +650,8 @@
   {
     "tick": 73,
     "soma_v": -68.113235,
-    "dyn_thresh": -52.139637,
-    "atp": 103.026794,
+    "dyn_thresh": -52.11051,
+    "atp": 102.90675,
     "internal_phase": 73,
     "port0_v": 15.0,
     "trace0": 0
@@ -659,8 +659,8 @@
   {
     "tick": 74,
     "soma_v": -69.05746,
-    "dyn_thresh": -52.13962,
-    "atp": 103.02673,
+    "dyn_thresh": -52.110264,
+    "atp": 102.90572,
     "internal_phase": 74,
     "port0_v": 15.0,
     "trace0": 0
@@ -668,8 +668,8 @@
   {
     "tick": 75,
     "soma_v": -69.513725,
-    "dyn_thresh": -52.13961,
-    "atp": 103.02668,
+    "dyn_thresh": -52.110016,
+    "atp": 102.90471,
     "internal_phase": 75,
     "port0_v": 15.0,
     "trace0": 0
@@ -677,8 +677,8 @@
   {
     "tick": 76,
     "soma_v": -69.9286,
-    "dyn_thresh": -52.139595,
-    "atp": 103.02663,
+    "dyn_thresh": -52.109776,
+    "atp": 102.90371,
     "internal_phase": 76,
     "port0_v": 15.0,
     "trace0": 0
@@ -686,8 +686,8 @@
   {
     "tick": 77,
     "soma_v": -70.14126,
-    "dyn_thresh": -52.139584,
-    "atp": 103.02657,
+    "dyn_thresh": -52.109535,
+    "atp": 102.902725,
     "internal_phase": 77,
     "port0_v": 15.0,
     "trace0": 0
@@ -695,8 +695,8 @@
   {
     "tick": 78,
     "soma_v": -69.124084,
-    "dyn_thresh": -52.139572,
-    "atp": 103.02652,
+    "dyn_thresh": -52.109303,
+    "atp": 102.90176,
     "internal_phase": 78,
     "port0_v": 15.0,
     "trace0": 0
@@ -704,8 +704,8 @@
   {
     "tick": 79,
     "soma_v": -68.89222,
-    "dyn_thresh": -52.139557,
-    "atp": 103.02647,
+    "dyn_thresh": -52.10907,
+    "atp": 102.9008,
     "internal_phase": 79,
     "port0_v": 15.0,
     "trace0": 0
@@ -713,8 +713,8 @@
   {
     "tick": 80,
     "soma_v": -69.16705,
-    "dyn_thresh": -52.139545,
-    "atp": 103.02642,
+    "dyn_thresh": -52.10884,
+    "atp": 102.899864,
     "internal_phase": 80,
     "port0_v": 15.0,
     "trace0": 0
@@ -722,8 +722,8 @@
   {
     "tick": 81,
     "soma_v": -69.19298,
-    "dyn_thresh": -52.139534,
-    "atp": 103.026375,
+    "dyn_thresh": -52.108616,
+    "atp": 102.89893,
     "internal_phase": 81,
     "port0_v": 15.0,
     "trace0": 0
@@ -731,8 +731,8 @@
   {
     "tick": 82,
     "soma_v": -69.310104,
-    "dyn_thresh": -52.139526,
-    "atp": 103.02633,
+    "dyn_thresh": -52.108395,
+    "atp": 102.89802,
     "internal_phase": 82,
     "port0_v": 15.0,
     "trace0": 0
@@ -740,8 +740,8 @@
   {
     "tick": 83,
     "soma_v": -69.516754,
-    "dyn_thresh": -52.139515,
-    "atp": 103.02628,
+    "dyn_thresh": -52.108177,
+    "atp": 102.89712,
     "internal_phase": 83,
     "port0_v": 15.0,
     "trace0": 0
@@ -749,8 +749,8 @@
   {
     "tick": 84,
     "soma_v": -69.24529,
-    "dyn_thresh": -52.139503,
-    "atp": 103.02624,
+    "dyn_thresh": -52.10796,
+    "atp": 102.89623,
     "internal_phase": 84,
     "port0_v": 15.0,
     "trace0": 0
@@ -758,8 +758,8 @@
   {
     "tick": 85,
     "soma_v": -69.546555,
-    "dyn_thresh": -52.139492,
-    "atp": 103.02619,
+    "dyn_thresh": -52.10775,
+    "atp": 102.895355,
     "internal_phase": 85,
     "port0_v": 15.0,
     "trace0": 0
@@ -767,8 +767,8 @@
   {
     "tick": 86,
     "soma_v": -68.53638,
-    "dyn_thresh": -52.13948,
-    "atp": 103.02615,
+    "dyn_thresh": -52.107536,
+    "atp": 102.89449,
     "internal_phase": 86,
     "port0_v": 15.0,
     "trace0": 0
@@ -776,8 +776,8 @@
   {
     "tick": 87,
     "soma_v": -69.05602,
-    "dyn_thresh": -52.139473,
-    "atp": 103.026115,
+    "dyn_thresh": -52.107334,
+    "atp": 102.89365,
     "internal_phase": 87,
     "port0_v": 15.0,
     "trace0": 0
@@ -785,8 +785,8 @@
   {
     "tick": 88,
     "soma_v": -68.325584,
-    "dyn_thresh": -52.139465,
-    "atp": 103.02608,
+    "dyn_thresh": -52.10713,
+    "atp": 102.89281,
     "internal_phase": 88,
     "port0_v": 15.0,
     "trace0": 0
@@ -794,8 +794,8 @@
   {
     "tick": 89,
     "soma_v": -68.760544,
-    "dyn_thresh": -52.139454,
-    "atp": 103.02604,
+    "dyn_thresh": -52.10693,
+    "atp": 102.89198,
     "internal_phase": 89,
     "port0_v": 15.0,
     "trace0": 0
@@ -803,8 +803,8 @@
   {
     "tick": 90,
     "soma_v": -69.35138,
-    "dyn_thresh": -52.139446,
-    "atp": 103.026,
+    "dyn_thresh": -52.10673,
+    "atp": 102.89117,
     "internal_phase": 90,
     "port0_v": 15.0,
     "trace0": 0
@@ -812,8 +812,8 @@
   {
     "tick": 91,
     "soma_v": -69.005,
-    "dyn_thresh": -52.139435,
-    "atp": 103.02596,
+    "dyn_thresh": -52.106537,
+    "atp": 102.890366,
     "internal_phase": 91,
     "port0_v": 15.0,
     "trace0": 0
@@ -821,8 +821,8 @@
   {
     "tick": 92,
     "soma_v": -68.13439,
-    "dyn_thresh": -52.139427,
-    "atp": 103.02593,
+    "dyn_thresh": -52.106346,
+    "atp": 102.88957,
     "internal_phase": 92,
     "port0_v": 15.0,
     "trace0": 0
@@ -830,8 +830,8 @@
   {
     "tick": 93,
     "soma_v": -69.1681,
-    "dyn_thresh": -52.13942,
-    "atp": 103.0259,
+    "dyn_thresh": -52.106155,
+    "atp": 102.888794,
     "internal_phase": 93,
     "port0_v": 15.0,
     "trace0": 0
@@ -839,8 +839,8 @@
   {
     "tick": 94,
     "soma_v": -68.47292,
-    "dyn_thresh": -52.139412,
-    "atp": 103.02587,
+    "dyn_thresh": -52.10597,
+    "atp": 102.88802,
     "internal_phase": 94,
     "port0_v": 15.0,
     "trace0": 0
@@ -848,8 +848,8 @@
   {
     "tick": 95,
     "soma_v": -68.85999,
-    "dyn_thresh": -52.139404,
-    "atp": 103.02584,
+    "dyn_thresh": -52.105785,
+    "atp": 102.88727,
     "internal_phase": 95,
     "port0_v": 15.0,
     "trace0": 0
@@ -857,8 +857,8 @@
   {
     "tick": 96,
     "soma_v": -69.45449,
-    "dyn_thresh": -52.139397,
-    "atp": 103.02581,
+    "dyn_thresh": -52.105602,
+    "atp": 102.88652,
     "internal_phase": 96,
     "port0_v": 15.0,
     "trace0": 0
@@ -866,8 +866,8 @@
   {
     "tick": 97,
     "soma_v": -68.63725,
-    "dyn_thresh": -52.13939,
-    "atp": 103.02578,
+    "dyn_thresh": -52.105427,
+    "atp": 102.88579,
     "internal_phase": 97,
     "port0_v": 15.0,
     "trace0": 0
@@ -875,8 +875,8 @@
   {
     "tick": 98,
     "soma_v": -68.58045,
-    "dyn_thresh": -52.139385,
-    "atp": 103.02575,
+    "dyn_thresh": -52.10525,
+    "atp": 102.88506,
     "internal_phase": 98,
     "port0_v": 15.0,
     "trace0": 0
@@ -884,8 +884,8 @@
   {
     "tick": 99,
     "soma_v": -67.7674,
-    "dyn_thresh": -52.139378,
-    "atp": 103.02572,
+    "dyn_thresh": -52.10508,
+    "atp": 102.88435,
     "internal_phase": 99,
     "port0_v": 15.0,
     "trace0": 0
@@ -893,8 +893,8 @@
   {
     "tick": 100,
     "soma_v": -68.33372,
-    "dyn_thresh": -52.13937,
-    "atp": 103.02569,
+    "dyn_thresh": -52.104908,
+    "atp": 102.88365,
     "internal_phase": 100,
     "port0_v": 15.0,
     "trace0": 0

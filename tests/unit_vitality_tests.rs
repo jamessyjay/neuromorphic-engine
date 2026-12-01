@@ -20,15 +20,19 @@ fn create_test_neuron(id: u32, type_: NeuronType) -> BaseNeuron {
         layer_id: 0,
         status_flags: 0,
         external_input: 0.0,
-        _pad_block1: [0; 28],
+        adaptation_w: 0.0,
+        ema_firing_rate: 0.0,
+        total_in_weight: 0.0,
+        threshold_offset: 0.0,
+        _pad_block1: [0; 12],
         ref_coord_x: 0.0,
         ref_coord_y: 0.0,
         axonal_delay: 2,
-        _pad_block2: [0; 11],
+        phase_freq: neuromorphic_engine::engine::constants::DEFAULT_PHASE_FREQ,
+        astrocyte_id: 0,
+        _pad_block2: [0; 8],
         active_branches_mask: 0,
-        branches: [Compartment { 
-            branch_type: 0, refractory_timer: 0, voltage: 0, nmda_threshold: 0, local_trace: 0, _pad: 0 
-        }; 16],
+        branches: [Compartment::default(); neuromorphic_engine::engine::constants::NUM_BRANCHES],
     };
     unsafe { init_neuron(&mut n, id, type_, 42); }
     n

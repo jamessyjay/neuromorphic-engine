@@ -119,12 +119,7 @@ fn test_purkinje_output_integrity() {
         source_id: src,
         target_id: tgt,
         weight: 1.0,
-        neurotransmitter_buffer: 0.0,
-        last_activation_tick: 0,
-        ticks_below_threshold: 0,
-        ticks_until_delivery: 0,
-        flags: 0,
-        _padding: [0; 2],
+        ..Default::default()
     });
     
     // In rest, Target shouldn't spike randomly

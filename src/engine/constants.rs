@@ -24,6 +24,8 @@ pub const WS_INITIAL_STATE_INTERVAL: u32 = 5000;
 pub const WS_THROTTLE_MS: u64 = 16;
 /// How many ticks a spike visually lingers on the UI before fading out completely
 pub const VISUAL_SPIKE_PERSISTENCE_TICKS: u32 = 25;
+/// Minimum analog external_input for a photoreceptor to render active/lit on the 3D UI
+pub const VISUAL_PHOTORECEPTOR_ACTIVE_THRESHOLD: f32 = 0.05;
 /// Interval in ticks when we should yield the async executor
 pub const ASYNC_YIELD_INTERVAL: u32 = 50;
 
@@ -88,8 +90,6 @@ pub const EMERGENCY_ATP_THRESHOLD: f32 = 20.0; // Sleep threshold (Silence)
 /// ATP level below which a neuron permanently dies (apoptosis)
 pub const EMERGENCY_ATP_DEATH_THRESHOLD: f32 = 0.01; // Death threshold
 
-/// Amount of ATP provided by an astrocyte to a neuron per recovery cycle
-pub const ASTROCYTE_ATP_SUPPLY: f32 = 10.0;
 /// Toxicity level at which astrocytes actively begin cleaning the local environment
 pub const ASTROCYTE_CLEAN_THRESHOLD: f32 = 50.0;
 /// Amount of toxicity removed by astrocytes per cleaning cycle
@@ -422,3 +422,341 @@ pub const PROXIMAL_BRANCH_COUNT: u8 = 4;
 pub const MNIST_OUTPUT_COLUMN_ID: u16 = 10;
 /// Bitmask extracting the 4-bit target branch ID (0..15) from Synapse::flags
 pub const SYNAPSE_BRANCH_MASK: u8 = 0x0F;
+/// Synapse::flags bit 4 marking an inhibitory GABAergic synapse
+pub const SYNAPSE_FLAG_INHIBITORY: u8 = 0x10;
+/// Synapse::flags bit 5 marking a myelinated fast-delivery synapse
+pub const SYNAPSE_FLAG_MYELINATED: u8 = 0x20;
+/// Synapse::flags bit 6 marking a tonic photoreceptor synapse
+pub const SYNAPSE_FLAG_PHOTORECEPTOR: u8 = 0x40;
+/// Unallocated dendritic compartment slot type
+pub const BRANCH_TYPE_EMPTY: u8 = 0;
+/// Proximal or distal basal dendritic compartment type
+pub const BRANCH_TYPE_BASAL: u8 = 1;
+/// Primary apical trunk dendritic compartment type
+pub const BRANCH_TYPE_TRUNK: u8 = 2;
+/// Apical tuft contextual dendritic compartment type
+pub const BRANCH_TYPE_TUFT: u8 = 3;
+/// Highest branch index (0..=11) assigned as basal before apical tuft (12..15)
+pub const BASAL_BRANCH_MAX_ID: u8 = 11;
+
+// --- Phase 2 Layout & Metaboplasticity Constants (SYNCHRONIZED WITH base_neuron.h) ---
+/// ATP threshold below which K_ATP brake and AMPK metabolic stress activate
+pub const ATP_STRESS_THRESHOLD: f32 = 35.0;
+/// Calibrated mitochondrial ATP recovery rate so >=30 Hz bursts enter K_ATP/AMPK stress
+pub const ATP_RECOVERY_RATE: f32 = 0.75;
+/// Somatic action potential ATP cost (~16% cortical budget at 10 Hz)
+pub const ATP_SPIKE_COST: f32 = 8.0;
+/// Basal Na+/K+ somatic maintenance ATP drain per tick
+pub const BASELINE_LEAK_RATE: f32 = 0.015;
+/// Per-tick ATP maintenance drain per unit incoming synaptic weight
+pub const ATP_WEIGHT_MAINT_COEFF: f32 = 0.004;
+/// Postsynaptic ATP cost per unit effective synaptic signal delivered
+pub const ATP_TX_COST_COEFF: f32 = 0.6;
+/// Protein-synthesis ATP cost per unit |w_trans| flushed on L-LTP consolidation
+pub const ATP_LLTP_COST_COEFF: f32 = 2.0;
+/// Potassium reversal potential E_K (mV) for K_ATP hyperpolarizing brake
+pub const KATP_REVERSAL_MV: f32 = -80.0;
+/// Peak dimensionless K_ATP conductance step (< 1.0 prevents Euler overshoot past E_K)
+pub const KATP_G_MAX: f32 = 0.4;
+/// Per-tick decay exp(-1/200) for 200 ms spike-frequency adaptation current
+pub const SFA_DECAY: f32 = 0.9950125;
+/// Adaptation current increment (adaptation_w) added on each somatic spike
+pub const SFA_SPIKE_JUMP: f32 = 1.0;
+/// Dimensionless somatic step coupling applying -adaptation_w
+pub const SFA_VOLTAGE_COUPLING: f32 = 0.1;
+/// Per-tick decay exp(-1/500) for 500 ms EMA firing rate (tau = 500 ms)
+pub const EMA_RATE_DECAY: f32 = 0.998002;
+/// Homeostatic target firing rate f* (Hz) for Vogels/Massey inhibitory STDP
+pub const ISTDP_TARGET_RATE_HZ: f32 = 10.0;
+/// Baseline learning rate for homeostatic inhibitory STDP weight adaptation
+pub const ISTDP_LEARNING_RATE: f32 = 0.02;
+/// Per-tick decay of branch-local GABA inhibition trace (Mikulasch 2022)
+pub const BRANCH_INH_TRACE_DECAY: f32 = 0.85;
+/// Branch-local GABA suppression gain on excitatory STDP (Mikulasch 2022)
+pub const BRANCH_GABA_GAMMA_INH: f32 = 1.0;
+/// Per-tick decay exp(-1/250) for 250 ms three-factor eligibility trace
+pub const ELIGIBILITY_DECAY_250MS: f32 = 0.996008;
+/// Per-tick decay of unconsolidated transient E-LTP synaptic cache
+pub const CACHE_DECAY: f32 = 0.999;
+/// Consolidation threshold |w_trans| (>= 2 Q4.11 LSBs) gating L-LTP flush
+pub const CACHE_CONSOLIDATION_THRESH: f32 = 0.00095;
+/// Minimum ATP/max_atp ratio (> 35%) required by AMPK/mTOR L-LTP consolidation gate
+pub const AMPK_ATP_GATE_RATIO: f32 = 0.35;
+/// Quartic odds coefficient k_E in Malkin quantal release law p = b/(1+b)
+pub const MALKIN_RELIABILITY_K: f32 = 1.0;
+/// Quartic energy-to-odds exponent in Malkin quantal release law
+pub const MALKIN_RELIABILITY_POWER: f32 = 4.0;
+/// Metaplasticity stiffness slope protecting high-budget synapses above E_0
+pub const MALKIN_ALPHA_META: f32 = 0.5;
+/// Plasticity-driven energy budget reallocation gain m (Malkin 2026 Eq. 29)
+pub const MALKIN_REALLOC_GAIN: f32 = 5.0;
+/// Denominator floor epsilon preventing division blow-up in Malkin reallocation
+pub const MALKIN_WEIGHT_EPS: f32 = 0.1;
+/// Exponent 5/2 in Malkin energy-budget reallocation law
+pub const MALKIN_POWER_EXP: f32 = 2.5;
+/// Inverse exponent 2/5 in Malkin energy-budget reallocation law
+pub const MALKIN_INV_EXP: f32 = 0.4;
+/// Q3.12 fixed-point scale factor for Synapse::eligibility_q12
+pub const ELIGIBILITY_Q12_SCALE: f32 = 4096.0;
+/// Q4.11 fixed-point scale factor for Synapse::synaptic_cache_q11
+pub const SYNAPTIC_CACHE_Q11_SCALE: f32 = 2048.0;
+/// Q8.8 fixed-point scale factor for Synapse::energy_budget_q8
+pub const ENERGY_BUDGET_Q8_SCALE: f32 = 256.0;
+/// Default per-synapse ATP energy budget E_0 (Malkin et al. 2026)
+pub const DEFAULT_ENERGY_BUDGET: f32 = 2.0;
+/// Default Q8.8 synaptic energy budget (2.0 * 256)
+pub const DEFAULT_ENERGY_BUDGET_Q8: u16 = 512;
+/// Default internal_phase stride per tick
+pub const DEFAULT_PHASE_FREQ: u8 = 1;
+/// Bit offset of local_inh_trace inside 32-bit word at Compartment::nmda_threshold
+pub const COMPARTMENT_INH_TRACE_BIT_SHIFT: u32 = 24;
+/// Minimum clamped synaptic weight preserving Dale's Law above tombstone threshold
+pub const MIN_SYNAPSE_WEIGHT: f32 = 0.01;
+/// Startup grace-period duration (ticks) during which passive ATP drain is attenuated
+pub const NETWORK_GRACE_PERIOD_TICKS: u32 = 5000;
+/// Startup grace-period divisor attenuating passive ATP drain before grace ends
+pub const GRACE_PERIOD_DRAIN_DIVISOR: f32 = 5.0;
+/// ATP floor entering metabolic shutdown hysteresis state
+pub const METABOLIC_SHUTDOWN_ENTER_ATP: f32 = 15.0;
+/// ATP recovery ceiling required to exit metabolic shutdown hysteresis state
+pub const METABOLIC_SHUTDOWN_EXIT_ATP: f32 = 40.0;
+/// Synaptic receptor scaling converting effective chemical signal to branch mV
+pub const RECEPTOR_SCALE_CONSTANT: f32 = 40.0;
+/// Period of the 8-bit circular internal phase oscillator
+pub const PHASE_CYCLE_PERIOD: u32 = 256;
+/// Float maximum value (255.0) for normalizing dendritic local_trace and local_inh_trace
+pub const LOCAL_TRACE_MAX_F: f32 = 255.0;
+/// Multiplicative transmitter attenuation applied when a low-reliability synapse fails
+pub const SYNAPSE_RELIABILITY_PENALTY: f32 = 0.8;
+/// Upper Q8.8 clamp for Synapse::energy_budget_q8 before u16 packing
+pub const ENERGY_BUDGET_Q8_MAX_F: f32 = MAX_U16_AS_F32 / ENERGY_BUDGET_Q8_SCALE;
+
+// --- Phase 2 M3: Astrocyte Lattice, Environment & RewardCritic Constants ---
+/// Minimum oxygen level required for aerobic astrocyte-neuron lactate shuttling (matches base_neuron.h)
+pub const MIN_OXYGEN_LEVEL: f32 = 0.3;
+/// Minimum glucose level required for glycolytic astrocyte-neuron energy shuttling (matches base_neuron.h)
+pub const MIN_GLUCOSE_LEVEL: f32 = 0.1;
+/// Side length of the 4x4x4 3D diffusive astrocyte lattice
+pub const ASTROCYTE_GRID_DIM: usize = 4;
+/// Total tile count in the 4x4x4 astrocyte lattice (4^3 = 64)
+pub const ASTROCYTE_GRID_TILES: usize = ASTROCYTE_GRID_DIM * ASTROCYTE_GRID_DIM * ASTROCYTE_GRID_DIM;
+/// X-axis stride (16) flattening 3D tile coordinates into 0..63
+pub const ASTROCYTE_GRID_STRIDE_X: usize = ASTROCYTE_GRID_DIM * ASTROCYTE_GRID_DIM;
+/// Bit shift mapping 16-bit world coordinates (0..65535) into 0..3 tile indices
+pub const ASTROCYTE_COORD_SHIFT: u16 = 14;
+/// Initial ATP reserve per astrocyte tile matching neuron max capacity
+pub const ASTROCYTE_INIT_POOL: f32 = MAX_ATP;
+/// Minimum per-tile astrocyte ATP pool floor
+pub const ASTROCYTE_MIN_POOL: f32 = 0.0;
+/// Maximum per-tile astrocyte ATP pool capacity matching MAX_ATP
+pub const ASTROCYTE_MAX_POOL: f32 = MAX_ATP;
+/// Minimum neuronal ATP clamp floor during astrocyte-neuron exchange
+pub const ASTROCYTE_NEURON_ATP_FLOOR: f32 = 0.0;
+/// Default inter-astrocyte 6-neighbor Laplacian diffusion rate D_G (< 1/6 for 3D stability)
+pub const ASTROCYTE_DEFAULT_DG: f32 = 0.1;
+/// Minimum non-negative diffusion/exchange rate floor for the astrocyte lattice
+pub const ASTROCYTE_MIN_DIFFUSION: f32 = 0.0;
+/// Explicit 3D 6-neighbor Euler CFL stability upper bound (1/6) for astrocyte diffusion D_G
+pub const ASTROCYTE_MAX_DG: f32 = 1.0 / 6.0;
+/// Default astrocyte-to-neuron ATP exchange rate D_S (Virkar et al. 2016)
+pub const ASTROCYTE_DEFAULT_DS: f32 = 0.02;
+/// Maximum normalized per-tick astrocyte-neuron exchange fraction D_S
+pub const ASTROCYTE_MAX_DS: f32 = 1.0;
+/// Default capillary ATP supply rate scaled by oxygen and glucose
+pub const ASTROCYTE_DEFAULT_SUPPLY_RATE: f32 = 0.5;
+/// Weight threshold below which synapses are treated as dead tombstones
+pub const SYNAPSE_TOMBSTONE_THRESHOLD: f32 = 0.0;
+/// Sentinel weight (-1.0) marking a pruned/deleted synapse tombstone
+pub const SYNAPSE_TOMBSTONE_WEIGHT: f32 = -1.0;
+/// Peak circadian wakefulness multiplier at simulation tick 0
+pub const WAKEFULNESS_MAX_MULTIPLIER: f32 = 1.5;
+/// Baseline circadian wakefulness multiplier after nursery window
+pub const WAKEFULNESS_BASELINE: f32 = 1.0;
+/// Per-tick exponential washout decay pulling dopamine_multiplier toward baseline
+pub const DOPAMINE_WASHOUT_DECAY: f32 = 0.95;
+/// Default TD(0) temporal discount factor gamma for RewardCritic RPE
+pub const CRITIC_DEFAULT_GAMMA: f32 = 0.95;
+/// Default TD(0) critic value learning rate alpha_v
+pub const CRITIC_DEFAULT_VALUE_LR: f32 = 0.1;
+/// Minimum valid bound [0, 1] for RewardCritic discount gamma and value learning rate
+pub const CRITIC_PARAM_MIN: f32 = 0.0;
+/// Maximum valid bound [0, 1] for RewardCritic discount gamma and value learning rate
+pub const CRITIC_PARAM_MAX: f32 = 1.0;
+/// Default sliding outcome window N for Mozafari adaptive (phi_r, phi_p) scaling
+pub const CRITIC_DEFAULT_WINDOW: usize = 100;
+/// Cold-start reward scaling fallback phi_r when N == 0 (guards zero division)
+pub const MOZAFARI_COLD_START_PHI_R: f32 = 1.0;
+/// Cold-start punishment scaling fallback phi_p when N == 0 (guards zero division)
+pub const MOZAFARI_COLD_START_PHI_P: f32 = 0.0;
+/// Mozafari 2019 reward causal LTP rate a_r^+
+pub const MOZAFARI_A_R_PLUS: f32 = 0.004;
+/// Mozafari 2019 reward acausal LTD rate a_r^-
+pub const MOZAFARI_A_R_MINUS: f32 = -0.003;
+/// Mozafari 2019 punishment causal LTD rate a_p^-
+pub const MOZAFARI_A_P_MINUS: f32 = -0.004;
+/// Mozafari 2019 punishment acausal anti-Hebbian LTP rate a_p^+
+pub const MOZAFARI_A_P_PLUS: f32 = 0.0005;
+
+// --- Phase 2 M4: Gate 2 (Tier 0B Axis 2) Evaluation Constants ---
+/// Maximum supported evaluation tier CLI argument (0, 1, or 2)
+pub const EVAL_MAX_TIER: u8 = 2;
+/// Scorecard axis ID for Biophysical & Metabolic Fidelity
+pub const EVAL_AXIS1_ID: u8 = 1;
+/// Maximum points awarded for Axis 1
+pub const EVAL_AXIS1_MAX_POINTS: f32 = 15.0;
+/// Scorecard axis ID for Autonomous Stability & E/I Criticality
+pub const EVAL_AXIS2_ID: u8 = 2;
+/// Maximum points awarded for Axis 2
+pub const EVAL_AXIS2_MAX_POINTS: f32 = 15.0;
+/// Scorecard axis ID for Online Few-Shot Acquisition
+pub const EVAL_AXIS3_ID: u8 = 3;
+/// Maximum points awarded for Axis 3
+pub const EVAL_AXIS3_MAX_POINTS: f32 = 20.0;
+/// Expected MNIST training image count for dataset integrity check
+pub const EVAL_MNIST_TRAIN_COUNT: usize = 60_000;
+/// Expected MNIST unseen test image count for dataset integrity check
+pub const EVAL_MNIST_TEST_COUNT: usize = 10_000;
+/// Scorecard axis ID for Continual Learning & Retention
+pub const EVAL_AXIS4_ID: u8 = 4;
+/// Maximum points awarded for Axis 4
+pub const EVAL_AXIS4_MAX_POINTS: f32 = 15.0;
+/// Scorecard axis ID for On-the-Fly Perturbation Adaptation
+pub const EVAL_AXIS5_ID: u8 = 5;
+/// Maximum points awarded for Axis 5
+pub const EVAL_AXIS5_MAX_POINTS: f32 = 15.0;
+/// Scorecard axis ID for Metabolic & Spike Efficiency
+pub const EVAL_AXIS6_ID: u8 = 6;
+/// Maximum points awarded for Axis 6
+pub const EVAL_AXIS6_MAX_POINTS: f32 = 10.0;
+/// Scorecard axis ID for Edge Real-Time Execution & Parity
+pub const EVAL_AXIS7_ID: u8 = 7;
+/// Maximum points awarded for Axis 7
+pub const EVAL_AXIS7_MAX_POINTS: f32 = 10.0;
+/// Partial Axis 7 points awarded for FFI struct layout parity
+pub const EVAL_AXIS7_LAYOUT_POINTS: f32 = 2.0;
+/// Zero points constant for failing or pending evaluation axes
+pub const EVAL_ZERO_POINTS: f32 = 0.0;
+/// Deterministic RNG seed shared across Axis 2 evaluation probes
+pub const EVAL_PROBE_RNG_SEED: u64 = 42;
+/// Minimum normometabolic sparse firing rate (Hz) for Inverted-U ATP sweep
+pub const EVAL_INV_U_NORMO_MIN_HZ: f32 = 5.0;
+/// Maximum normometabolic sparse firing rate (Hz) for Inverted-U ATP sweep
+pub const EVAL_INV_U_NORMO_MAX_HZ: f32 = 15.0;
+/// Excitatory neuron count in Inverted-U E/I microcircuit
+pub const EVAL_INV_U_NUM_E: usize = 48;
+/// Inhibitory neuron count in Inverted-U E/I microcircuit
+pub const EVAL_INV_U_NUM_I: usize = 12;
+/// Connection probability inside Inverted-U E/I microcircuit (<2048 synapses -> single deterministic chunk)
+pub const EVAL_INV_U_P_CONN: f64 = 0.50;
+/// Hypermetabolic wakefulness drive removing K_ATP/ATP-hunger brake cleanly above normo rate
+pub const EVAL_INV_U_HYPER_WAKEFULNESS: f32 = 3.0;
+/// E->E synaptic weight in Inverted-U E/I microcircuit
+pub const EVAL_INV_U_W_EE: f32 = 0.72;
+/// E->I synaptic weight in Inverted-U E/I microcircuit
+pub const EVAL_INV_U_W_EI: f32 = 0.45;
+/// I->E synaptic weight in Inverted-U E/I microcircuit
+pub const EVAL_INV_U_W_IE: f32 = 0.78;
+/// I->I synaptic weight in Inverted-U E/I microcircuit
+pub const EVAL_INV_U_W_II: f32 = 0.30;
+/// STDP learning rate used in Inverted-U E/I sweep (fixed weights isolate ATP excitability)
+pub const EVAL_INV_U_STDP_LR: f32 = 0.0;
+/// Thermal noise scale used in Inverted-U E/I sweep
+pub const EVAL_INV_U_NOISE_SCALE: f32 = 1.5;
+/// External drive voltage pulse (mV) applied stochastically to E cells in Inverted-U sweep
+pub const EVAL_INV_U_DRIVE_MV: f32 = 1.40;
+/// Per-tick per-neuron external drive probability in Inverted-U sweep
+pub const EVAL_INV_U_DRIVE_PROB: f64 = 0.5;
+/// Warmup ticks before firing-rate measurement in Inverted-U sweep
+pub const EVAL_INV_U_WARMUP_TICKS: u32 = 300;
+/// Measurement window ticks in Inverted-U sweep
+pub const EVAL_INV_U_MEASURE_TICKS: u32 = 2000;
+/// Hypo-ATP oxygen level for population firing sweep (in [0, 1])
+pub const EVAL_INV_U_HYPO_O2: f32 = 0.26;
+/// Hypo-ATP glucose level for population & LTP sweep (in [0, 1])
+pub const EVAL_INV_U_HYPO_GLUCOSE: f32 = 0.05;
+/// Hypo-ATP oxygen level for AMPK L-LTP freeze sub-probe (in [0, 1])
+pub const EVAL_INV_U_LTP_HYPO_O2: f32 = 0.24;
+/// Initial excitatory weight for AMPK L-LTP pairing sub-probe
+pub const EVAL_INV_U_PAIR_INIT_W: f32 = 1.0;
+/// STDP learning rate for AMPK L-LTP pairing sub-probe
+pub const EVAL_INV_U_PAIR_STDP_LR: f32 = 0.1;
+/// Depolarizing current pulse (mV) eliciting natural spikes in L-LTP pairing sub-probe
+pub const EVAL_INV_U_PAIR_PULSE_MV: f32 = 120.0;
+/// First post-grace tick at which target fires 1 baseline spike to initialize spike window naturally
+pub const EVAL_INV_U_PAIR_BASELINE_TICK: u32 = NETWORK_GRACE_PERIOD_TICKS + 1;
+/// Settling ticks allowing Hypo-ATP to reach AMPK stress before causal pairings
+pub const EVAL_INV_U_PAIR_SETTLE_END_TICK: u32 = 5550;
+/// Number of causal pre->post pairings in AMPK L-LTP sub-probe
+pub const EVAL_INV_U_PAIR_COUNT: u32 = 5;
+/// Spacing (ticks) between causal pairings to avoid metabolic shutdown under Hypo-ATP
+pub const EVAL_INV_U_PAIR_SPACING_TICKS: u32 = 60;
+/// Causal post-spike lag (ticks) after presynaptic spike matching 2-tick axonal latency
+pub const EVAL_INV_U_PAIR_LAG_TICKS: u32 = 3;
+/// Post-pairing settling ticks after final causal pair
+pub const EVAL_INV_U_PAIR_TAIL_TICKS: u32 = 20;
+/// Maximum allowed persistent weight drift when AMPK/mTOR freezes L-LTP
+pub const EVAL_LLTP_FROZEN_TOL: f32 = 1e-6;
+/// Minimum required consolidated persistent weight gain under Normo-ATP
+pub const EVAL_LLTP_MIN_CONSOLIDATED_DW: f32 = 0.01;
+/// Minimum branching parameter lambda defining E/I criticality band
+pub const EVAL_CRIT_LAMBDA_MIN: f32 = 0.90;
+/// Maximum branching parameter lambda defining E/I criticality band
+pub const EVAL_CRIT_LAMBDA_MAX: f32 = 1.10;
+/// Minimum asynchronous population firing rate (Hz) at E/I criticality
+pub const EVAL_CRIT_RATE_MIN_HZ: f32 = 3.0;
+/// Maximum asynchronous population firing rate (Hz) at E/I criticality
+pub const EVAL_CRIT_RATE_MAX_HZ: f32 = 20.0;
+/// Excitatory neuron count in 100k-tick diffusive astrocyte criticality probe
+pub const EVAL_CRIT_NUM_E: usize = 48;
+/// Inhibitory neuron count in 100k-tick diffusive astrocyte criticality probe
+pub const EVAL_CRIT_NUM_I: usize = 12;
+/// Central hotspot astrocyte tile coordinate (maps to tile x=1, y=1, z=1)
+pub const EVAL_CRIT_TILE_COORD: u16 = 20_000;
+/// Total simulation ticks (100k) for Gate 2 E/I criticality convergence probe
+pub const EVAL_CRIT_TICKS: u32 = 100_000;
+/// Early measurement window (ticks) capturing initial branching parameter lambda^0
+pub const EVAL_CRIT_EARLY_TICKS: u32 = 2000;
+/// Late measurement window (ticks) capturing converged lambda and mean firing rate
+pub const EVAL_CRIT_LATE_TICKS: u32 = 10_000;
+/// Localized hotspot oxygen level for criticality probe (in [0, 1], >= MIN_OXYGEN_LEVEL)
+pub const EVAL_CRIT_O2: f32 = 0.31;
+/// Inter-astrocyte Laplacian diffusion rate D_G for healthy criticality condition
+pub const EVAL_CRIT_DG: f32 = 0.15;
+/// Astrocyte-to-neuron lactate exchange rate D_S for criticality probe
+pub const EVAL_CRIT_DS: f32 = 0.15;
+/// Capillary supply rate for criticality probe tiles
+pub const EVAL_CRIT_SUPPLY_RATE: f32 = 0.50;
+/// STDP/iSTDP learning rate for 100k-tick criticality convergence
+pub const EVAL_CRIT_STDP_LR: f32 = 0.15;
+/// Thermal noise scale for criticality probe
+pub const EVAL_CRIT_NOISE_SCALE: f32 = 2.5;
+/// E->E connection probability in criticality recurrent E/I network
+pub const EVAL_CRIT_P_EE: f64 = 0.30;
+/// E->I connection probability in criticality recurrent E/I network
+pub const EVAL_CRIT_P_EI: f64 = 0.40;
+/// I->E connection probability in criticality recurrent E/I network
+pub const EVAL_CRIT_P_IE: f64 = 0.36;
+/// I->I connection probability in criticality recurrent E/I network
+pub const EVAL_CRIT_P_II: f64 = 0.25;
+/// Subcritical initial E->E weight targeting lambda^0 < 0.90 (near 0.5)
+pub const EVAL_CRIT_W_EE_SUB: f32 = 0.28;
+/// Supercritical initial E->E weight targeting lambda^0 > 1.10 (above 1.5)
+pub const EVAL_CRIT_W_EE_SUP: f32 = 1.05;
+/// Initial E->I weight in criticality network
+pub const EVAL_CRIT_W_EI: f32 = 0.35;
+/// Initial I->E weight in criticality network
+pub const EVAL_CRIT_W_IE: f32 = 0.34;
+/// Initial I->I weight in criticality network
+pub const EVAL_CRIT_W_II: f32 = 0.25;
+/// Minimum inter-pulse interval (ticks) for sparse thalamic criticality volleys
+pub const EVAL_CRIT_PULSE_MIN_INTERVAL: u32 = 30;
+/// Maximum inter-pulse interval (ticks) for sparse thalamic criticality volleys
+pub const EVAL_CRIT_PULSE_MAX_INTERVAL: u32 = 55;
+/// Number of E neurons stimulated per sparse thalamic volley
+pub const EVAL_CRIT_PULSE_FANOUT: usize = 5;
+/// Depolarizing pulse (mV) driving sparse thalamic volleys in criticality probe
+pub const EVAL_CRIT_PULSE_MV: f32 = 120.0;
+/// 2-tick causal propagation hop window for branching ratio A1 / A0
+pub const EVAL_CRIT_HOP_TICKS: u32 = 2;
+/// Minimal axonal delay (ticks) assigned to criticality probe neurons
+pub const EVAL_CRIT_AXONAL_DELAY: u8 = 1;

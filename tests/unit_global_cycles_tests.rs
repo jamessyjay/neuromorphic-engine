@@ -45,24 +45,14 @@ fn test_synapse_pruning() {
         source_id: src,
         target_id: tgt,
         weight: 0.005, 
-        neurotransmitter_buffer: 0.0,
-        last_activation_tick: 0,
-        ticks_below_threshold: 0,
-        ticks_until_delivery: 0,
-        flags: 0,
-        _padding: [0; 2],
+        ..Default::default()
     });
     
     graph.synapses.push(Synapse {
         source_id: tgt,
         target_id: src,
         weight: 0.5, 
-        neurotransmitter_buffer: 0.0,
-        last_activation_tick: 0,
-        ticks_below_threshold: 0,
-        ticks_until_delivery: 0,
-        flags: 0,
-        _padding: [0; 2],
+        ..Default::default()
     });
     
     assert_eq!(graph.synapses.len(), 2);
@@ -149,42 +139,30 @@ fn test_pavlovian_success_rate() {
         source_id: sensor,
         target_id: relay,
         weight: 1.0, 
-        neurotransmitter_buffer: 0.0,
-        last_activation_tick: 0,
-        ticks_below_threshold: 0,
-        ticks_until_delivery: 0,
         flags: 1, // Branch 1
-        _padding: [0; 2],
+        ..Default::default()
     });
     
     graph.synapses.push(Synapse {
         source_id: relay,
         target_id: motor,
         weight: 1.0, 
-        neurotransmitter_buffer: 0.0,
-        last_activation_tick: 0,
-        ticks_below_threshold: 0,
-        ticks_until_delivery: 0,
         flags: 1, // Branch 1
-        _padding: [0; 2],
+        ..Default::default()
     });
     
     graph.neurons[relay as usize].branches[1] = Compartment {
         branch_type: 1,
-        refractory_timer: 0,
         voltage: pack_voltage(0.0),
         nmda_threshold: pack_voltage(20.0),
-        local_trace: 0,
-            _pad: 0,
+        ..Default::default()
     };
     
     graph.neurons[motor as usize].branches[1] = Compartment {
         branch_type: 1,
-        refractory_timer: 0,
         voltage: pack_voltage(0.0),
         nmda_threshold: pack_voltage(20.0),
-        local_trace: 0,
-            _pad: 0,
+        ..Default::default()
     };
     
     // Train the network

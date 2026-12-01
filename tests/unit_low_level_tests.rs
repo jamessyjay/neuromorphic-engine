@@ -72,12 +72,7 @@ fn test_synaptic_saturation() {
                 source_id: (i % size) as u32,
                 target_id: ((i + 1) % size) as u32,
                 weight: 1.0,
-                neurotransmitter_buffer: 0.0,
-                last_activation_tick: 0,
-                ticks_below_threshold: 0,
-                ticks_until_delivery: 0,
-                flags: 0,
-                _padding: [0; 2],
+                ..Default::default()
             });
         }
         
@@ -126,12 +121,8 @@ fn test_dendritic_branching_stress() {
                 source_id: (i % size) as u32,
                 target_id: ((i + 1) % size) as u32,
                 weight: 1.0,
-                neurotransmitter_buffer: 0.0,
-                last_activation_tick: 0,
-                ticks_below_threshold: 0,
-                ticks_until_delivery: 0,
                 flags: branch_id,
-                _padding: [0; 2],
+                ..Default::default()
             });
         }
         
@@ -167,12 +158,7 @@ fn test_serialization_backpressure() {
             source_id: (i % size) as u32,
             target_id: ((i + 1) % size) as u32,
             weight: 1.0,
-            neurotransmitter_buffer: 0.0,
-            last_activation_tick: 0,
-            ticks_below_threshold: 0,
-            ticks_until_delivery: 0,
-            flags: 0,
-            _padding: [0; 2],
+            ..Default::default()
         });
     }
     

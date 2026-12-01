@@ -83,11 +83,9 @@ fn test_autonomous_predictor() {
     graph.neurons[tgt as usize].active_branches_mask |= 1 << 12;
     graph.neurons[tgt as usize].branches[12] = Compartment {
         branch_type: 3, // Apical
-        refractory_timer: 0,
         voltage: pack_voltage(-70.0),
         nmda_threshold: pack_voltage(10.0),
-        local_trace: 0,
-        _pad: 0,
+        ..Default::default()
     };
     
     let env = default_env();
