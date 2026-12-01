@@ -3,7 +3,7 @@
 .agents/*
 .DS_Store
 .windsurf/
-.licenses/
+/.licenses/
 
 # Exclude placeholders
 !graphs/.placeholder
