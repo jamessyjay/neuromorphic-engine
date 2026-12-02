@@ -1,4 +1,7 @@
-use neuromorphic_engine::engine::ffi::Environment;
+use neuromorphic_engine::engine::constants::MNIST_3B_RETINA_CELLS;
+use neuromorphic_engine::engine::ffi::{Environment, NeuronType};
+use neuromorphic_engine::mnist::pipeline::{MnistAblation, MnistArch, MnistPipeline};
+use neuromorphic_engine::network::graph::NetworkGraph;
 use std::io::Write;
 
 // --- Test 1: Parser Logic ---
@@ -44,36 +47,50 @@ fn test_mnist_parser_logic() {
 // --- Test 2: Retina Topology ---
 #[test]
 fn test_retina_topology() {
-    let graph = neuromorphic_engine::runner::modes::setup_mnist_network();
-    
-    // Count photoreceptors
-    let photoreceptors: Vec<_> = graph.neurons.iter().filter(|n| n.type_ == neuromorphic_engine::engine::ffi::NeuronType::Photoreceptor as u8).collect();
-    
-    assert_eq!(photoreceptors.len(), 784, "Should be exactly 28x28 (784) Photoreceptors");
-    
-    // Verify they have outgoing synapses
-    let mut has_synapses = false;
-    for s in &graph.synapses {
-        if s.source_id < 784 {
-            has_synapses = true;
-            break;
-        }
-    }
-    
-    assert!(has_synapses, "Photoreceptors must have outgoing synapses to the rest of the network");
+    let pipeline = MnistPipeline::new(
+        MnistArch::Stage3B { shared_weights: true },
+        MnistAblation::None,
+    );
+
+    let bipolar_cells: Vec<_> = pipeline
+        .graph
+        .neurons
+        .iter()
+        .filter(|n| n.type_ == NeuronType::Bipolar as u8)
+        .collect();
+
+    assert_eq!(
+        bipolar_cells.len(),
+        MNIST_3B_RETINA_CELLS,
+        "Should be exactly 28x28x2 ({}) Bipolar ON/OFF retinal cells",
+        MNIST_3B_RETINA_CELLS
+    );
+
+    let has_synapses = pipeline
+        .graph
+        .synapses
+        .iter()
+        .any(|s| s.source_id < MNIST_3B_RETINA_CELLS as u32);
+
+    assert!(has_synapses, "Retinal cells must have outgoing synapses to S1");
 }
 
 // --- Test 3: Phototransduction ---
 #[test]
 fn test_retina_stimulation() {
-    let mut graph = neuromorphic_engine::runner::modes::setup_mnist_network();
-    
+    let mut graph = NetworkGraph::new();
+    for _ in 0..20 {
+        let id = graph.add_neuron(NeuronType::Photoreceptor);
+        graph.grow_dendritic_tree(id);
+    }
+    graph.rebuild_voxel_grid();
+
     // Set 10 white, 10 dark
     for i in 0..10 {
         graph.neurons[i].external_input = 1.0;
         graph.neurons[i + 10].external_input = 0.0;
     }
-    
+
     let env = Environment {
         global_oxygen_level: 1.0,
         global_glucose_level: 1.0,
@@ -82,21 +99,18 @@ fn test_retina_stimulation() {
         light_level: 1.0,
         stdp_learning_rate: 0.1,
         wakefulness_multiplier: 1.0,
-            thermal_noise_scale: 1.0,
+        thermal_noise_scale: 1.0,
     };
-    
-    // Pre-tick voltage check
-    let _initial_v = graph.neurons[0].current_voltage;
-    
+
     for tick in 1..=10 {
         graph.tick(tick, env);
     }
-    
+
     let white_v = graph.neurons[0].current_voltage;
     let dark_v = graph.neurons[10].current_voltage;
-    
+
     println!("White pixel v: {}, Dark pixel v: {}", white_v, dark_v);
-    
+
     assert!(white_v < dark_v, "White pixels should be more hyperpolarized than dark pixels");
 }
 

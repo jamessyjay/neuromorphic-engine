@@ -307,7 +307,6 @@ extern "C" {
 #define RANDOM_MODULO_BASE 100
 #define DEBUG_DYING_BREATH_TICK 5001 // One-shot diagnostic tick for post-grace apoptosis log
 #define DEBUG_METABOLISM_LOG_TICK 5005 // One-shot diagnostic tick for neuron 0 ATP log
-#define DEBUG_DISTAL_LOG_NEURON_ID 2 // Diagnostic neuron ID for distal branch trace print
 
 // CUDA WTA Bit-Packing Constants
 #define WTA_VOLTAGE_SHIFT 1000.0f // Offset keeping packed float voltages strictly positive

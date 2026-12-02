@@ -335,9 +335,6 @@ static inline __device__ void evaluate_branches(BaseNeuron* n) {
                 // Instead, enter Predictive State for 20 ticks.
                 n->predictive_ticks = PREDICTIVE_STATE_TICKS;
                 n->status_flags |= FLAG_IS_PREDICTIVE; // FLAG_IS_PREDICTIVE
-#ifndef USE_CUDA
-                if (n->id == DEBUG_DISTAL_LOG_NEURON_ID) printf("Distal branch triggered. V before: %.2f\n", n->current_voltage);
-#endif
 
             }
             

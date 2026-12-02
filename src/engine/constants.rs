@@ -795,8 +795,6 @@ pub const MNIST_READOUT_TICKS: u32 = 18;
 pub const MNIST_FEEDBACK_TICK: u32 = 19;
 /// Silent inter-stimulus relaxation duration per MNIST image (ms / ticks, > 20 ms STDP window)
 pub const MNIST_RELAX_TICKS: u32 = 21;
-/// Total continuous stream duration per Stage 3B MNIST image (readout + feedback + relax)
-pub const MNIST_TRIAL_TICKS: u32 = MNIST_FEEDBACK_TICK + MNIST_RELAX_TICKS;
 /// Number of unseen t10k test samples evaluated in short (<5k image) diagnostic runs
 pub const MNIST_DIAG_TEST_SAMPLES: usize = 1_000;
 /// Stream length threshold switching from diagnostic t10k subset to full 10,000-sample t10k evaluation
@@ -865,8 +863,6 @@ pub const MNIST_3B_S2_KERNEL: usize = 2;
 pub const MNIST_3B_S2_GRID: usize = 5;
 /// Stage 3B V2 (S2) shared higher-order motif feature maps per column
 pub const MNIST_3B_S2_MAPS: usize = 64;
-/// Stage 3B P2 spatial pooling grid width/height (stride-1 2x2 pool over S2)
-pub const MNIST_3B_P2_GRID: usize = 3;
 /// Stage 3B L3 output decision neuron count per digit class (opponent Out_c^+, Out_c^- pair)
 pub const MNIST_3B_OUT_PER_CLASS: usize = 2;
 /// Stage 3B S1 initial weight lower bound (strictly sub-NMDA prevents map saturation ties)
@@ -893,12 +889,8 @@ pub const MNIST_3B_S1_W_MAX: f32 = 0.45;
 pub const MNIST_3B_S2_W_MAX: f32 = 0.45;
 /// Soft upper weight cap on Stage 3A L1 -> Output e-prop+ synapses (sub-NMDA proportional range)
 pub const MNIST_3A_OUT_W_MAX: f32 = 0.18;
-/// Target L2 norm maintained per Stage 3A Output neuron via local Turrigiano synaptic scaling
-pub const MNIST_3A_OUT_L2_NORM: f32 = 1.55;
 /// Soft upper weight cap on Stage 3B S2 -> Output e-prop+ synapses (sub-NMDA proportional range)
 pub const MNIST_3B_OUT_W_MAX: f32 = 0.25;
-/// Target L2 norm maintained per Stage 3B Output neuron via local Turrigiano synaptic scaling
-pub const MNIST_3B_OUT_L2_NORM: f32 = 1.90;
 /// Constant homeostatic incoming weight budget (sum) per Stage 3A L1 feature neuron
 pub const MNIST_3A_L1_WEIGHT_BUDGET: f32 = 7.2;
 /// Constant homeostatic incoming weight budget (sum) per Stage 3B S1 feature neuron
@@ -909,10 +901,6 @@ pub const MNIST_3B_S2_WEIGHT_BUDGET: f32 = 5.0;
 pub const MNIST_STDP_LR: f32 = 1.0;
 /// Pre-silent heterosynaptic LTD step on winning unsupervised feature neurons (Mozafari competition)
 pub const MNIST_UNSUP_SILENT_LTD_LR: f32 = 0.05;
-/// Mild heterosynaptic LTD on non-causal output synapses on hit trials
-pub const MNIST_RSTDP_SILENT_REWARD_LR: f32 = 0.004;
-/// Mild anti-Hebbian homeostatic recovery on non-causal output synapses on miss trials
-pub const MNIST_RSTDP_SILENT_PUNISH_LR: f32 = 0.002;
 /// Cold-start floor on punishment scaling factor phi_p calibrated for Mozafari drift equilibrium
 pub const MNIST_MIN_PHI_P: f32 = 0.10;
 /// Unsupervised S1 warmup image count before opening S2 plasticity in Stage 3B
@@ -961,10 +949,6 @@ pub const MNIST_EPROP_SPIKE_PHASE_BONUS: f32 = 0.8;
 pub const MNIST_EPROP_BRANCH_INTEGRAL_SCALE: f32 = 0.04;
 /// Upper clamp on Malkin energy budget preventing premature L3 rigidity before 60k images
 pub const MNIST_EPROP_MAX_META_BUDGET: f32 = 12.0;
-/// Minimum lateral inhibition hyperpolarization voltage applied to suppressed wave competitors (mV)
-pub const MNIST_WTA_SUPPRESS_MV: f32 = -85.0;
-/// Refractory cooldown ticks applied to laterally inhibited feature competitors within a wave
-pub const MNIST_WTA_REFRACTORY_TICKS: f32 = 8.0;
 /// Warmup k-WTA cap per S2 column enforcing sharp motif specialization before L3 training
 pub const MNIST_3B_S2_WARMUP_KWTA_K: usize = 1;
 /// Post-warmup k winners allowed per S2 column in Stage 3B for richer L3 readout codes
@@ -977,8 +961,6 @@ pub const MNIST_Z_L1: u16 = 22_000;
 pub const MNIST_Z_P1: u16 = 32_000;
 /// Spatial Z coordinate of Phase 3 V2/L2 cortical columns
 pub const MNIST_Z_L2: u16 = 42_000;
-/// Spatial Z coordinate of Phase 3 P2 layer
-pub const MNIST_Z_P2: u16 = 50_000;
 /// Spatial Z coordinate of Phase 3 L3 output decision layer
 pub const MNIST_Z_OUTPUT: u16 = 60_000;
 /// Golden-angle spiral increment (radians) distributing maps cleanly into 3D cortical cylinders
@@ -1009,16 +991,12 @@ pub const MNIST_VIS_PRED_BASE_MV: f32 = -45.0;
 pub const MNIST_VIS_PRED_GAIN: f32 = 1.5;
 /// Fraction of 60k MNIST training stream evaluated for the 20%-data few-shot checkpoint
 pub const MNIST_FEWSHOT_SPLIT_IMAGES: usize = 12_000;
-/// Target unseen t10k accuracy (%) required for Stage 3A diagnostic gate (>= 80.0%)
-pub const EVAL_AXIS3_STAGE3A_TARGET_ACC: f32 = 80.0;
 /// Target unseen t10k accuracy (%) required for Stage 3B Gate 3 Tier 1A (>= 90.0%)
 pub const EVAL_AXIS3_STAGE3B_TARGET_ACC: f32 = 90.0;
 /// Minimum required 20%-data retention ratio vs full-stream peak accuracy (85%)
 pub const EVAL_AXIS3_FEWSHOT_RATIO: f32 = 0.85;
 /// Deterministic RNG seed for Phase 3 network construction & stream ordering
 pub const MNIST_PIPELINE_SEED: u64 = 1337;
-/// Interval in ticks between periodic astrocyte window resets and cleft cleanups
-pub const MNIST_ASTROCYTE_INTERVAL_TICKS: u32 = 100;
 /// Parallel Rayon chunk size for CPU neuron prepare/spike batches
 pub const NEURON_PAR_CHUNK_SIZE: usize = 8192;
 /// Parallel Rayon chunk size for CPU synapse update batches

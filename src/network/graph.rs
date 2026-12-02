@@ -1321,8 +1321,16 @@ impl NetworkGraph {
         
         println!("1. Branch Utilization Histogram:");
         for i in 0..16 {
+            let mask = 1u32 << i;
+            let role = if (mask & crate::engine::constants::BRANCH_MASK_PROXIMAL) != 0 {
+                "Proximal"
+            } else if (mask & crate::engine::constants::BRANCH_MASK_DISTAL) != 0 {
+                "Distal"
+            } else {
+                "Apical"
+            };
             let pct = (branch_counts[i] as f32 / total_synapses as f32) * 100.0;
-            println!("  Branch [{:2}]: {:6} synapses ({:5.1}%)", i, branch_counts[i], pct);
+            println!("  Branch {:<8} [{:2}]: {:6} synapses ({:5.1}%)", role, i, branch_counts[i], pct);
         }
         
         println!("\n2. Weight Histogram (Expected ~80% weak):");
