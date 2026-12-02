@@ -4,9 +4,9 @@ import {
     nodeMap, activePulses, neuronMeshes, synapseLines, pulseSystem, 
     colorMode, selectedNeuronId, layerVisibility,
     setNeuronMeshes, setSynapseLines, setPulseSystem, setSelectedNeuronId 
-} from './state.js';
-import { TYPE_COLORS, MAX_PULSES, PULSE_SPEED, FLAG_IS_INHIBITED, FLAG_IS_PREDICTIVE } from './config.js';
-import { showPassport, updatePassportStatus } from './ui.js';
+} from './state.js?v=2';
+import { TYPE_COLORS, LAYER_COLORS, MAX_PULSES, PULSE_SPEED, FLAG_IS_INHIBITED, FLAG_IS_PREDICTIVE } from './config.js?v=2';
+import { showPassport, updatePassportStatus } from './ui.js?v=2';
 
 let scene, camera, renderer, controls;
 const raycaster = new THREE.Raycaster();
@@ -228,14 +228,7 @@ function animate() {
 
                 let baseColor;
                 if (colorMode === 'layer') {
-                    switch(n.layerId) {
-                        case 6: baseColor = new THREE.Color(0x000080); break;
-                        case 5: baseColor = new THREE.Color(0xff0000); break;
-                        case 4: baseColor = new THREE.Color(0xffff00); break;
-                        case 2: baseColor = new THREE.Color(0x00ffff); break;
-                        case 1: baseColor = new THREE.Color(0xffffff); break;
-                        default: baseColor = new THREE.Color(0x444444);
-                    }
+                    baseColor = LAYER_COLORS[n.layerId] || new THREE.Color(0x444444);
                 } else {
                     baseColor = TYPE_COLORS[n.type] || new THREE.Color(0x444444);
                 }
@@ -255,7 +248,7 @@ function animate() {
                         _tempColor.copy(baseColor).lerp(new THREE.Color(1,1,1), n.visualActivity);
                     } else {
                         if (n.statusFlags & FLAG_IS_INHIBITED) {
-                            _tempColor.copy(baseColor).multiplyScalar(0.1);
+                            _tempColor.copy(baseColor).multiplyScalar(0.35);
                         } else if (n.statusFlags & FLAG_IS_PREDICTIVE) {
                             const predColor = new THREE.Color(0xff00ff);
                             _tempColor.copy(predColor).lerp(new THREE.Color(1,1,1), n.visualActivity);

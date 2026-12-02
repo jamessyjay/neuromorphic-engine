@@ -1,7 +1,7 @@
-import { nodeMap, activePulses, currentEnv } from './state.js';
-import { MAX_PULSES } from './config.js';
-import { initNetwork } from './render.js';
-import { retinaCtx, updateLegendCounts, updateClassifierPanel } from './ui.js';
+import { nodeMap, activePulses, currentEnv } from './state.js?v=2';
+import { MAX_PULSES } from './config.js?v=2';
+import { initNetwork } from './render.js?v=2';
+import { retinaCtx, updateLegendCounts, updateClassifierPanel } from './ui.js?v=2';
 
 
 

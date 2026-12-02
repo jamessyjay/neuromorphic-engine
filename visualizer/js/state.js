@@ -13,7 +13,8 @@ export const layerVisibility = {
     5: true, 
     4: true, 
     2: true, 
-    1: true  
+    1: true,
+    0: true
 };
 
 // Classifier UI State

@@ -32,6 +32,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let is_ui_test = args.contains(&String::from("--ui-test"));
     let is_mnist = args.contains(&String::from("--mnist"));
     let is_inference = args.contains(&String::from("--inference"));
+    let is_mnist_unshared = args.contains(&String::from("--mnist-unshared"));
 
     let mut parsed_neurons = DEFAULT_BENCHMARK_NEURONS;
     let mut parsed_synapses = DEFAULT_BENCHMARK_SYNAPSES;
@@ -40,6 +41,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut load_path: Option<String> = None;
     let mut eval_tier: Option<u8> = None;
     let mut eval_out = String::from("reports/eval_latest.json");
+    let mut mnist_arch_str = String::from("3a");
+    let mut mnist_ablation_str = String::from("none");
     
     if is_ui_test {
         parsed_ticks = 50_000;
@@ -84,7 +87,42 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             eval_out = args[i + 1].clone();
         }
+        if args[i] == "--arch" {
+            if i + 1 >= args.len() {
+                return Err("Missing value for --arch (expected 3a or 3b)".into());
+            }
+            mnist_arch_str = args[i + 1].to_lowercase();
+        }
+        if args[i] == "--ablation" {
+            if i + 1 >= args.len() {
+                return Err("Missing value for --ablation (expected none, stdp-off, atp-off, or istdp-off)".into());
+            }
+            mnist_ablation_str = args[i + 1].to_lowercase();
+        }
     }
+
+    let mnist_arch = match mnist_arch_str.as_str() {
+        "3a" => neuromorphic_engine::mnist::pipeline::MnistArch::Stage3A,
+        "3b" => neuromorphic_engine::mnist::pipeline::MnistArch::Stage3B {
+            shared_weights: !is_mnist_unshared,
+        },
+        other => {
+            return Err(format!("Unsupported --arch '{}' (expected 3a or 3b)", other).into());
+        }
+    };
+    let mnist_ablation = match mnist_ablation_str.as_str() {
+        "none" => neuromorphic_engine::mnist::pipeline::MnistAblation::None,
+        "stdp-off" => neuromorphic_engine::mnist::pipeline::MnistAblation::StdpOff,
+        "atp-off" => neuromorphic_engine::mnist::pipeline::MnistAblation::AtpOff,
+        "istdp-off" => neuromorphic_engine::mnist::pipeline::MnistAblation::IstdpOff,
+        other => {
+            return Err(format!(
+                "Unsupported --ablation '{}' (expected none, stdp-off, atp-off, or istdp-off)",
+                other
+            )
+            .into());
+        }
+    };
 
     let (tx, _rx) = broadcast::channel(100);
 
@@ -142,14 +180,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
         }
         neuromorphic_engine::runner::modes::run_mnist_mode(
-            parsed_ticks, 
-            tx_option.clone(), 
-            shared_env.clone(), 
-            true, 
+            parsed_ticks,
+            tx_option.clone(),
+            shared_env.clone(),
+            true,
             is_ui_enabled,
             is_inference,
             save_path.clone(),
-            load_path.clone()
+            load_path.clone(),
+            mnist_arch,
+            mnist_ablation,
         ).await?;
         println!("✅ MNIST Simulation finished.");
         return Ok(());

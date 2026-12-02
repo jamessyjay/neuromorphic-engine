@@ -1473,368 +1473,167 @@ pub fn setup_mnist_network() -> crate::network::graph::NetworkGraph {
 pub async fn run_mnist_mode(
     total_ticks: u32,
     tx: Option<tokio::sync::broadcast::Sender<String>>,
-    shared_env: std::sync::Arc<std::sync::Mutex<crate::engine::ffi::Environment>>,
+    _shared_env: std::sync::Arc<std::sync::Mutex<crate::engine::ffi::Environment>>,
     _use_dynamic_homeostasis: bool,
-    use_ui: bool, is_inference: bool, save_path: Option<String>, load_path: Option<String>,
+    use_ui: bool,
+    is_inference: bool,
+    save_path: Option<String>,
+    load_path: Option<String>,
+    arch: crate::mnist::pipeline::MnistArch,
+    ablation: crate::mnist::pipeline::MnistAblation,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    println!("--- EXECUTING MNIST MODE ---");
-    
-    // Load MNIST
-    let images = crate::mnist::load_mnist_images("data/train-images-idx3-ubyte")?;
-    let labels = crate::mnist::load_mnist_labels("data/train-labels-idx1-ubyte")?;
-    
-    let mut graph = if let Some(path) = &load_path {
+    use crate::mnist::pipeline::MnistPipeline;
+    use crate::mnist::MnistDataset;
+
+    println!("--- EXECUTING PHASE 3 MNIST MODE ({:?}, ablation={:?}) ---", arch, ablation);
+    let dataset = MnistDataset::load_from_dir("data")?;
+    let mut pipeline = MnistPipeline::new(arch, ablation);
+    if let Some(path) = &load_path {
         if let Some(snapshot) = crate::engine::snapshot::BrainSnapshot::load_from_disk(path) {
             println!("Brain loaded from {}", path);
-            snapshot.graph
-        } else {
-            println!("Failed to load brain from {}, falling back to new network", path);
-            setup_mnist_network()
+            pipeline.graph = snapshot.graph;
+            pipeline.graph.output_layer_start = None;
+            pipeline.graph.output_layer_end = None;
         }
-    } else {
-        setup_mnist_network()
-    };
-    
-    let mut current_tick = 0;
-    let start_time = std::time::Instant::now();
-    let total_elements = graph.neurons.len() + graph.synapses.len();
-    let sampling_interval = (total_elements as f32 / crate::engine::constants::UI_SAMPLING_DIVISOR).ceil() as u32;
-    let sampling_interval = if sampling_interval < 1 { 1 } else { sampling_interval };
-    let mut accumulated_spikes = 0;
-    
-    println!("DEBUG: total_elements={}, sampling_interval={}, tx.is_some()={}", total_elements, sampling_interval, tx.is_some());
-    
-    if let Some(tx_chan) = tx.as_ref() {
-        crate::runner::modes::broadcast_initial_state(tx_chan, &graph);
     }
-    let mut current_image_idx = 0;
-    let mut image_pixels: Vec<f32> = vec![0.0; 784];
-    let mut current_label = 0;
-    let mut last_synapse_count = graph.synapses.len();
-    let mut correct_guesses_history: std::collections::VecDeque<bool> = std::collections::VecDeque::with_capacity(100);
-    let mut total_correct_guesses = 0;
-    let mut total_images_processed = 0;
-    let mut frame_output_spikes = [0u32; 10];
-            
-    while current_tick < total_ticks {
-        if use_ui && current_tick % 10 == 0 {
+
+    if let Some(tx_chan) = tx.as_ref() {
+        broadcast_initial_state(tx_chan, &pipeline.graph);
+    }
+
+    let trial_ticks = pipeline.trial_ticks();
+    let max_images = (total_ticks / trial_ticks).max(1) as usize;
+    let stream_len = if is_inference {
+        dataset.test.images.len().min(max_images)
+    } else {
+        max_images
+    };
+    let mut total_correct = 0usize;
+    let mut total_l1_spikes = 0u64;
+    let mut total_l2_spikes = 0u64;
+    let mut total_out_spikes = 0u64;
+    let mut total_out_phase = 0u64;
+    let mut active_out_waves = 0usize;
+    let mut silent_out_waves = 0usize;
+    let mut fewshot_acc: Option<f32> = None;
+    let mut last_syn_count = pipeline.graph.synapses.len();
+
+    for idx in 0..stream_len {
+        let (image, label) = if is_inference {
+            (&dataset.test.images[idx], dataset.test.labels[idx])
+        } else {
+            let wrap = idx % dataset.train.images.len();
+            (&dataset.train.images[wrap], dataset.train.labels[wrap])
+        };
+
+        let res = pipeline.present_image(image, label, !is_inference, use_ui, |graph, env, tick, spikes, preds| {
+            if use_ui {
+                let syn_count = graph.synapses.len();
+                let send_syns = idx % 50 == 0 || syn_count != last_syn_count;
+                last_syn_count = syn_count;
+                if let Some(tx_chan) = tx.as_ref() {
+                    broadcast_tick_update(
+                        tx_chan,
+                        graph,
+                        Some(image.to_vec()),
+                        Some(preds.to_vec()),
+                        tick,
+                        spikes,
+                        env,
+                        send_syns,
+                        syn_count,
+                    );
+                }
+            }
+        });
+        if use_ui {
             tokio::time::sleep(tokio::time::Duration::from_millis(1)).await;
         }
-        // Feed new image every 500 ticks
-        if current_tick % 500 == 0 {
-            if current_image_idx < images.len() {
-                image_pixels = images[current_image_idx].clone();
-                current_label = labels[current_image_idx];
-                // Set external_input for photoreceptors
-                for (i, pixel) in image_pixels.iter().enumerate() {
-                    if i < 784 {
-                        if *pixel > 0.05 {
-                            graph.neurons[i].external_input = *pixel;
-                        } else {
-                            graph.neurons[i].external_input = 0.0;
-                        }
-                    }
-                }
-                current_image_idx += 1;
-                frame_output_spikes = [0u32; 10];
-            }
+        if res.correct {
+            total_correct += 1;
         }
-        // Phase 55: Amygdala - Remove hardcoded teacher forcing
-        if !is_inference && current_label < 10 {
-            // In Phase 55, we no longer inject `1.5` or `3.0` directly into the correct neuron.
-            // The network must fire on its own based on the image input, and the Amygdala 
-            // will evaluate it at the end of the window (tick 499) and reward/punish.
-            for i in 0..10 {
-                graph.neurons[1784 + i].external_input = 0.0;
-            }
-            
-            // Phase 56: Stochastic Babbling
-            // If network is completely silent during the first 100 ticks of a frame, 
-            // randomly inject a tiny bit of current to force some random association.
-            if current_tick % 500 == 100 {
-                let mut any_spiked = false;
-                for i in 0..10 {
-                    if graph.neurons[1784 + i].last_spike_tick > current_tick - 100 {
-                        any_spiked = true;
-                        break;
-                    }
-                }
-                if !any_spiked {
-                    // Pick a random guess but favor exploration (so it doesnt get stuck on 0)
-                    let mut rng = rand::rng();
-                    let rand_idx = rand::RngExt::random_range(&mut rng, 0..10) as usize; 
-                    // Direct voltage injection to force a spike (needs to cross threshold)
-                    graph.neurons[1784 + rand_idx].current_voltage = graph.neurons[1784 + rand_idx].activation_threshold + 50.0;
-                    
-                    // Strong burst of random noise to the processing layer to jumpstart activity
-                    for _ in 0..100 {
-                        let rand_proc = rand::RngExt::random_range(&mut rng, 784..1784) as usize;
-                        graph.neurons[rand_proc].current_voltage += 40.0;
-                    }
-                }
-            } else if current_tick % 500 == 250 {
-                // Phase 56b: Desuppression Shock
-                // If STILL silent halfway through, the network is likely suppressed by lateral inhibition.
-                // Apply a MASSIVE jolt to wake it up and clear inhibition
-                let mut any_spiked = false;
-                for i in 0..10 {
-                    if graph.neurons[1784 + i].last_spike_tick > current_tick - 250 {
-                        any_spiked = true;
-                        break;
-                    }
-                }
-                if !any_spiked {
-                    let mut rng = rand::rng();
-                    let rand_idx = rand::RngExt::random_range(&mut rng, 0..10) as usize; 
-                    graph.neurons[1784 + rand_idx].current_voltage = graph.neurons[1784 + rand_idx].activation_threshold + 50.0;
-                    
-                    // Clear all inhibition flags in the network 
-                    for n in &mut graph.neurons {
-                        n.status_flags &= !crate::engine::constants::FLAG_IS_INHIBITED;
-                        n.refractory_time_left = 0.0;
-                    }
-                }
-            }
-        } else if is_inference && current_label < 10 {
+        total_l1_spikes += res.l1_spikes as u64;
+        total_l2_spikes += res.l2_spikes as u64;
+        total_out_spikes += res.output_spikes as u64;
+        if res.out_phase > 0 {
+            total_out_phase += res.out_phase as u64;
+            active_out_waves += 1;
+        }
+        if res.output_spikes == 0 {
+            silent_out_waves += 1;
+        }
+        let rolling = pipeline.rolling_accuracy();
+        if idx < 200 || (idx + 1) % 100 == 0 || idx + 1 == stream_len {
+            println!(
+                "[{:<9}] Image: #{:<5} | Label: {} | Guess: {} | Correct: {:>5} | Acc (100): {:>5.1}% | Target ATP: {:.1}",
+                if is_inference { "INFERENCE" } else { "TRAINING" },
+                idx,
+                res.target_label,
+                res.predicted,
+                res.correct,
+                rolling,
+                res.target_atp
+            );
+        }
 
-             // Ensure no external input in inference mode
-             graph.neurons[1784 + current_label as usize].external_input = 0.0;
-        }
-        
-        let env = {
-            let mut guard = shared_env.lock().unwrap();
-            
-            let preview_correct = correct_guesses_history.iter().filter(|&&c| c).count();
-            let preview_len = std::cmp::max(1, correct_guesses_history.len());
-            let accuracy = (preview_correct as f32 / preview_len as f32) * 100.0;
-            if is_inference {
-                guard.stdp_learning_rate = 0.0;
-            }
-            if total_images_processed > 50000 {
-                // Final Exam Mode
-                guard.thermal_noise_scale = 0.0;
-                guard.stdp_learning_rate = 0.0;
-            } else if total_images_processed > 10000 {
-                // Phase 2: Consolidation
-                guard.thermal_noise_scale = (1.0 - (accuracy / 100.0).clamp(0.0, 1.0)) * 0.1;
-            } else {
-                guard.thermal_noise_scale = 1.0 - (accuracy / 100.0).clamp(0.0, 1.0);
-            }
-            *guard
-        };
-        
-        // Tick the network
-        graph.tick(current_tick, env.clone());
-        
-        for n in &graph.neurons {
-            if n.last_spike_tick == current_tick {
-                accumulated_spikes += 1;
-            }
-        }
-        
-        // Track spikes for the current frame
-        for i in 0..10 {
-            if graph.neurons[1784 + i].last_spike_tick == current_tick {
-                frame_output_spikes[i] += 1;
-            }
-        }
-        
-        // Continuous Amygdala (Phase 55+): Provide immediate feedback to any nascent decision
-        if !is_inference && current_label < 10 && current_tick > 0 {
-            let mut best_guess = 0;
-            let mut max_trace = -100.0;
-            
-            // Determine who is currently winning the WTA race
-            for i in 0..10 {
-                let n = &graph.neurons[1784 + i];
-                let score = n.spike_trace * 100.0 + n.current_voltage;
-                if score > max_trace {
-                    max_trace = score;
-                    best_guess = i as u8;
-                }
-            }
-            
-            // Only apply feedback if the network is actually doing something
-            if max_trace > -40.0 {
-                let is_correct = best_guess == current_label;
-                let preview_correct = correct_guesses_history.iter().filter(|&&c| c).count();
-                let preview_len = std::cmp::max(1, correct_guesses_history.len());
-                let accuracy = (preview_correct as f32 / preview_len as f32) * 100.0;
-                
-                let mut guard = shared_env.lock().unwrap();
-                if is_correct {
-                    guard.dopamine_multiplier = 1.0 + (1.0 - (accuracy / 100.0)) * 5.0; // Dynamic Reward
-                } else {
-                    guard.dopamine_multiplier = -0.1; // Gentle Punishment for wrong path, avoid total depression
-                }
-                drop(guard);
-            } else {
-                // If completely silent, return to baseline
-                let mut guard = shared_env.lock().unwrap();
-                guard.dopamine_multiplier = 1.0;
-                drop(guard);
-            }
-        }
-        
-        // Log telemetry at the end of the image exposure (tick 499, 999, etc.)
-        if (current_tick + 1) % 500 == 0 && current_tick > 0 && current_image_idx > 0 {
-            if graph.neurons.len() >= 1794 {
-                let mut best_guess = 0;
-                
-                // Determine guess based on total spikes in the window
-                let mut max_spikes = 0;
-                for i in 0..10 {
-                    if frame_output_spikes[i] > max_spikes {
-                        max_spikes = frame_output_spikes[i];
-                        best_guess = i as u8;
-                    }
-                }
-                
-                // Tie breaker / silent fallback: use voltage
-                if max_spikes == 0 {
-                    let mut max_v = -1000.0;
-                    for i in 0..10 {
-                        if graph.neurons[1784 + i].current_voltage > max_v {
-                            max_v = graph.neurons[1784 + i].current_voltage;
-                            best_guess = i as u8;
-                        }
-                    }
-                }
-                
-                let is_correct = best_guess == current_label;
-                
-                total_images_processed += 1;
-                if is_correct {
-                    total_correct_guesses += 1;
-                    // Cyber Mutant: Reward-Driven Growth for the winning output neuron
-                    graph.run_targeted_neurogenesis(1784 + best_guess as u32, current_tick);
-                }
-                let mut preview_correct = correct_guesses_history.iter().filter(|&&c| c).count();
-                if is_correct { preview_correct += 1; }
-                let preview_len = std::cmp::min(100, correct_guesses_history.len() + 1);
-                let _accuracy = (preview_correct as f32 / preview_len as f32) * 100.0;
-                
-                if correct_guesses_history.len() >= 100 {
-                    correct_guesses_history.pop_front();
-                }
-                correct_guesses_history.push_back(is_correct);
-                
-                let correct_count = correct_guesses_history.iter().filter(|&&c| c).count();
-                let accuracy = (correct_count as f32 / correct_guesses_history.len() as f32) * 100.0;
-                
-                let atp = graph.neurons[1784 + current_label as usize].energy_atp;
-                
-                println!(
-                    "[TRAINING] Image: #{:<4} | Label: {} | Guess: {} | Correct: {:>5} | Acc (100): {:>5.1}% | Target ATP: {:.1}",
-                    current_image_idx - 1, current_label, best_guess, is_correct, accuracy, atp
-                );
-            }
-        }
-        
-
-        
-        // Run astrocyte service & export metrics every 100 ticks
-        if current_tick > 0 && current_tick % 100 == 0 {
-            graph.run_astrocyte_service(&env); // B15: Reset spikes_in_last_window and clean synaptic cleft (ATP governed by AstrocyteGrid)
-            let correct_count = correct_guesses_history.iter().filter(|&&c| c).count();
-            let accuracy = if correct_guesses_history.len() > 0 {
-                (correct_count as f32 / correct_guesses_history.len() as f32) * 100.0
-            } else {
-                0.0
-            };
-            
-            let mut active_spikes = 0;
-            let mut sum_atp = 0.0;
-            for n in &graph.neurons {
-                if n.last_spike_tick > current_tick.saturating_sub(100) {
-                    active_spikes += 1;
-                }
-                sum_atp += n.energy_atp;
-            }
-            let avg_atp = sum_atp / graph.neurons.len() as f32;
-            
-            let dopamine = env.dopamine_multiplier;
-            let tick = current_tick;
-            
-            let json_line = format!(r#"{{"tick":{},"accuracy":{},"avg_atp":{},"active_spikes":{},"dopamine":{}}}"#, 
-                tick, accuracy, avg_atp, active_spikes, dopamine);
-                
-            tokio::spawn(async move {
-                if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open("metrics.jsonl") {
-                    use std::io::Write;
-                    let _ = writeln!(file, "{}", json_line);
-                }
-            });
-        }
-        
-        current_tick += 1;
-        
-        if current_tick % sampling_interval == 0 {
-            let elapsed_ms = start_time.elapsed().as_secs_f32() * 1000.0;
-            let _simulation_speed = (current_tick as f32) / (elapsed_ms / 1000.0);
-            
-            let _current_neuron_count = graph.neurons.len();
-            
-            // Periodically rescale synapses to avoid total depression (Phase 46)
-            if current_tick % 5000 == 0 {
-                graph.apply_synaptic_scaling();
-            }
-            
-            if std::path::Path::new("SAVE_BRAIN_NOW").exists() {
-                let _ = std::fs::remove_file("SAVE_BRAIN_NOW");
-                let path = save_path.clone().unwrap_or_else(|| "brain_snapshot.bin".to_string());
-                println!("UI requested save. Saving brain to {}", path);
-                crate::engine::snapshot::BrainSnapshot::save_test_snapshot(current_tick, &graph, &path);
-            }
-            
-            if let Some(tx_chan) = tx.as_ref() {
-                let mut predictions = Vec::with_capacity(11); // 10 neurons + 1 label
-                for i in 1784..1794 {
-                    if i < graph.neurons.len() {
-                        predictions.push(graph.neurons[i].current_voltage);
-                    } else {
-                        predictions.push(0.0);
-                    }
-                }
-                
-                // Hack: Pass current label as the 11th element of predictions array to avoid touching WS structure
-                predictions.push(current_label as f32);
-                
-                let current_synapse_count = graph.synapses.len();
-                let should_send_synapses = current_tick % crate::engine::constants::WS_SYNAPSE_FORCE_SYNC_INTERVAL == 0 || current_synapse_count != last_synapse_count;
-                last_synapse_count = current_synapse_count;
-                
-                crate::runner::modes::broadcast_tick_update(
-                    tx_chan,
-                    &graph,
-                    Some(image_pixels.clone()),
-                    Some(predictions),
-                    current_tick,
-                    accumulated_spikes,
-                    &env,
-                    should_send_synapses,
-                    current_synapse_count,
-                );
-                accumulated_spikes = 0; // Reset counter for next interval
-            }
-            tokio::task::yield_now().await;
+        if !is_inference && idx + 1 == MNIST_FEWSHOT_SPLIT_IMAGES && stream_len > MNIST_FEWSHOT_SPLIT_IMAGES {
+            let (acc, _, _) = pipeline.evaluate_t10k_snapshot(&dataset.test.images, &dataset.test.labels);
+            fewshot_acc = Some(acc);
+            println!("[CHECKPOINT 20%] Unseen t10k Accuracy @ {} train imgs: {:.2}%", idx + 1, acc);
         }
     }
-    
+
     if let Some(path) = save_path {
-        crate::engine::snapshot::BrainSnapshot::save_test_snapshot(current_tick, &graph, &path);
+        BrainSnapshot::save_test_snapshot(pipeline.current_tick, &pipeline.graph, &path);
         println!("💾 MUTANT SAVED TO: {}", path);
     }
-    
-    if total_images_processed > 0 {
-        let avg_accuracy = (total_correct_guesses as f32 / total_images_processed as f32) * 100.0;
-        println!("\n=======================================================");
-        println!("🎯 FINAL SESSION ACCURACY: {:.2}% ({} / {} correct)", avg_accuracy, total_correct_guesses, total_images_processed);
-        println!("=======================================================\n");
+
+    let train_pct = (total_correct as f32 / stream_len as f32) * METRIC_MAX_F32;
+    let inv_n = 1.0 / (stream_len as f32);
+    let silent_pct = (silent_out_waves as f32 * inv_n) * METRIC_MAX_F32;
+    let mean_out_phase = if active_out_waves > 0 {
+        total_out_phase as f32 / active_out_waves as f32
+    } else {
+        EVAL_ZERO_POINTS
+    };
+    println!("\n=======================================================");
+    println!("🎯 FINAL SESSION ACCURACY: {:.2}% ({} / {} correct)", train_pct, total_correct, stream_len);
+    println!(
+        "📡 SPIKE TELEMETRY (mean/img): L1/S1={:.2}, L2/S2={:.2}, Out={:.2}, MeanOutPhase={:.2}, SilentOut={:.1}%",
+        total_l1_spikes as f32 * inv_n,
+        total_l2_spikes as f32 * inv_n,
+        total_out_spikes as f32 * inv_n,
+        mean_out_phase,
+        silent_pct
+    );
+    if let Some(fs) = fewshot_acc {
+        println!("📊 20%-DATA UNSEEN CHECKPOINT: {:.2}%", fs);
     }
-    
-    graph.print_synaptic_diagnostics();
-    
+    if !is_inference && stream_len >= 500 {
+        let test_eval_count = if stream_len >= MNIST_FULL_EVAL_MIN_IMAGES {
+            dataset.test.images.len()
+        } else {
+            dataset.test.images.len().min(MNIST_DIAG_TEST_SAMPLES)
+        };
+        let mut test_hits = 0usize;
+        let mut guess_hist = [0usize; MNIST_NUM_CLASSES];
+        for (ti, t_img) in dataset.test.images.iter().take(test_eval_count).enumerate() {
+            let res = pipeline.present_image(t_img, dataset.test.labels[ti], false, false, |_, _, _, _, _| {});
+            guess_hist[(res.predicted as usize).min(MNIST_NUM_CLASSES - 1)] += 1;
+            if res.correct {
+                test_hits += 1;
+            }
+        }
+        let unseen_pct = (test_hits as f32 / test_eval_count as f32) * METRIC_MAX_F32;
+        println!(
+            "🧪 UNSEEN t10k TEST ACCURACY: {:.2}% ({} / {} correct)",
+            unseen_pct, test_hits, test_eval_count
+        );
+        println!("📊 TEST GUESS HISTOGRAM [0..9]: {:?}", guess_hist);
+    }
+    println!("=======================================================\n");
+
+    pipeline.graph.print_synaptic_diagnostics();
     Ok(())
 }
 

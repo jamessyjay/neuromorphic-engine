@@ -37,6 +37,27 @@ impl Default for AstrocyteGrid {
     }
 }
 
+/// Bit-exact CPU event-driven CSR index over active synapses (populated by `optimize_memory_layout`).
+#[derive(Clone, Default)]
+struct SynapseEventIndex {
+    eligible: bool,
+    neuron_len: usize,
+    syn_len: usize,
+    out_offsets: Vec<usize>,
+    out_syn_ids: Vec<u32>,
+    in_ranges: Vec<(u32, u32)>,
+    active_syn_ids: Vec<u32>,
+    in_active: Vec<u8>,
+}
+
+/// In-tick post-dendrite k-WTA competitive group enforced before spike emission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KwtaGroup {
+    pub start: usize,
+    pub len: usize,
+    pub k: usize,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct NetworkGraph {
     pub neurons: Vec<BaseNeuron>,
@@ -49,6 +70,11 @@ pub struct NetworkGraph {
     pub output_layer_end: Option<usize>,
     /// 3D diffusive 4x4x4 astrocyte lattice managing spatial metabolic reserves.
     pub astrocyte_grid: AstrocyteGrid,
+    /// Optional post-dendrite / pre-spike k-WTA competition groups evaluated in `tick()`.
+    #[serde(skip)]
+    pub kwta_groups: Vec<KwtaGroup>,
+    #[serde(skip)]
+    event_index: SynapseEventIndex,
 }
 
 impl Default for NetworkGraph {
@@ -67,6 +93,8 @@ impl NetworkGraph {
             output_layer_start: None,
             output_layer_end: None,
             astrocyte_grid: AstrocyteGrid::new(),
+            kwta_groups: Vec::new(),
+            event_index: SynapseEventIndex::default(),
         }
     }
 
@@ -84,6 +112,83 @@ impl NetworkGraph {
         self.synapses.sort_unstable_by(|a, b| {
             a.target_id.cmp(&b.target_id).then(a.source_id.cmp(&b.source_id))
         });
+        self.rebuild_event_index();
+    }
+
+    fn rebuild_event_index(&mut self) {
+        let n_len = self.neurons.len();
+        let s_len = self.synapses.len();
+        if n_len == 0 || s_len == 0 {
+            self.event_index = SynapseEventIndex::default();
+            return;
+        }
+        let mut out_counts = vec![0usize; n_len];
+        for s in &self.synapses {
+            if s.weight < SYNAPSE_TOMBSTONE_THRESHOLD {
+                continue;
+            }
+            if (s.flags & SYNAPSE_FLAG_PHOTORECEPTOR) != 0
+                || ((s.flags & (SYNAPSE_FLAG_INHIBITORY | SYNAPSE_FLAG_UNSUPERVISED)) == 0
+                    && s.energy_budget_q8 <= DEFAULT_ENERGY_BUDGET_Q8)
+                || s.weight < MIN_SYNAPSE_WEIGHT
+                || s.weight > MAX_SYNAPSE_WEIGHT
+            {
+                self.event_index = SynapseEventIndex::default();
+                return;
+            }
+            let src = s.source_id as usize;
+            let tgt = s.target_id as usize;
+            if src >= n_len || tgt >= n_len {
+                self.event_index = SynapseEventIndex::default();
+                return;
+            }
+            out_counts[src] += 1;
+        }
+
+        let mut out_offsets = vec![0usize; n_len + 1];
+        for u in 0..n_len {
+            out_offsets[u + 1] = out_offsets[u] + out_counts[u];
+        }
+        let mut cursor = out_offsets[..n_len].to_vec();
+        let mut out_syn_ids = vec![0u32; out_offsets[n_len]];
+        let mut in_ranges = vec![(0u32, 0u32); n_len];
+        let mut active_syn_ids = Vec::new();
+        let mut in_active = vec![0u8; s_len];
+
+        let mut i = 0usize;
+        while i < s_len {
+            let tid = self.synapses[i].target_id as usize;
+            let start = i;
+            while i < s_len && self.synapses[i].target_id as usize == tid {
+                let s = &self.synapses[i];
+                if s.weight >= SYNAPSE_TOMBSTONE_THRESHOLD {
+                    let src = s.source_id as usize;
+                    out_syn_ids[cursor[src]] = i as u32;
+                    cursor[src] += 1;
+                    if s.ticks_until_delivery > 0
+                        || s.neurotransmitter_buffer > 0.0
+                        || s.eligibility_q12 != 0
+                        || s.synaptic_cache_q11 != 0
+                    {
+                        in_active[i] = 1;
+                        active_syn_ids.push(i as u32);
+                    }
+                }
+                i += 1;
+            }
+            in_ranges[tid] = (start as u32, i as u32);
+        }
+
+        self.event_index = SynapseEventIndex {
+            eligible: true,
+            neuron_len: n_len,
+            syn_len: s_len,
+            out_offsets,
+            out_syn_ids,
+            in_ranges,
+            active_syn_ids,
+            in_active,
+        };
     }
 
     pub fn is_sleep_needed(&self) -> bool {
@@ -104,6 +209,7 @@ impl NetworkGraph {
     }
 
     pub fn initiate_sleep_cycle(&mut self) {
+        self.event_index.eligible = false;
         // Pruning (Offline): Remove ONLY extremely weak synapses (Phase 29/37)
         let initial_synapses = self.synapses.len();
         self.synapses.retain(|s| s.weight >= 0.01); // Lower threshold
@@ -344,98 +450,279 @@ impl NetworkGraph {
         #[cfg(target_os = "macos")]
         {
             // MacOS CPU Fallback using Rayon Multi-Threading with Batching
-            let chunk_size = 512;
-            
-            self.neurons.par_chunks_mut(chunk_size).for_each(|chunk| {
-                for n in chunk.iter_mut() {
+            let chunk_size = crate::engine::constants::NEURON_PAR_CHUNK_SIZE;
+            if self.neurons.len() <= chunk_size {
+                for n in self.neurons.iter_mut() {
                     n.status_flags &= !crate::engine::constants::FLAG_IS_INHIBITED;
                 }
-                unsafe { 
-                    crate::engine::ffi::tick_neuron_prepare_cpu_batch(chunk.as_mut_ptr(), chunk.len() as libc::c_int, env, current_tick); 
+                unsafe {
+                    crate::engine::ffi::tick_neuron_prepare_cpu_batch(
+                        self.neurons.as_mut_ptr(),
+                        self.neurons.len() as libc::c_int,
+                        env,
+                        current_tick,
+                    );
                 }
-            });
+            } else {
+                self.neurons.par_chunks_mut(chunk_size).for_each(|chunk| {
+                    for n in chunk.iter_mut() {
+                        n.status_flags &= !crate::engine::constants::FLAG_IS_INHIBITED;
+                    }
+                    unsafe {
+                        crate::engine::ffi::tick_neuron_prepare_cpu_batch(
+                            chunk.as_mut_ptr(),
+                            chunk.len() as libc::c_int,
+                            env,
+                            current_tick,
+                        );
+                    }
+                });
+            }
 
-            // Phase 2: WTA and Bursting (Parallelized)
-            // We assume max 100 columns and 50 minicolumns
-            use std::sync::atomic::{AtomicU64, Ordering};
-            let num_minicolumns = 100 * 50;
-            // Pack: 32 bits float (voltage) + 1 bit (is_predictive) + 31 bits (id)
-            // To ensure safe atomic max, we need a monotonic packing.
-            // Let's use a simpler approach: Mutex or spinlock? No, AtomicU64 with a CAS loop.
-            let minicolumn_winners: Vec<AtomicU64> = (0..num_minicolumns).map(|_| AtomicU64::new(0)).collect();
-            
-            self.neurons.par_iter().for_each(|n| {
-                let dyn_thresh = Self::compute_dynamic_threshold(n);
-                if n.is_alive == 1 && n.current_voltage > dyn_thresh && (n.type_ == 0 || n.type_ == 2) {
-                    let idx = (n.column_id as usize) * 50 + (n.minicolumn_id as usize);
-                    if idx < minicolumn_winners.len() {
-                        let is_pred = (n.status_flags & crate::engine::constants::FLAG_IS_PREDICTIVE) != 0;
-                        let effective_v = if is_pred { n.current_voltage + 1000.0 } else { n.current_voltage };
-                        
-                        // Shift voltage to be strictly positive for monotonic f32 -> u32 conversion
-                        let shifted_v = effective_v + 1000.0;
-                        let v_bits = shifted_v.to_bits() as u64;
-                        let pred_bit = if is_pred { 1u64 } else { 0u64 };
-                        let id_bits = (n.id as u64) & 0x7FFFFFFF;
-                        
-                        // We invert the ID so lower ID wins ties (higher overall packed value)
-                        let inv_id = 0x7FFFFFFF - id_bits;
-                        
-                        // Pack: [32 bit voltage][1 bit pred][31 bit inv_id]
-                        let candidate_val = (v_bits << 32) | (pred_bit << 31) | inv_id;
-                        
-                        let atomic = &minicolumn_winners[idx];
-                        let mut current = atomic.load(Ordering::Relaxed);
-                        loop {
-                            if candidate_val <= current {
-                                break;
+            // Phase 2: WTA and Bursting (Parallelized only when predictive neurons exist)
+            let has_predictive = self
+                .neurons
+                .iter()
+                .any(|n| (n.status_flags & crate::engine::constants::FLAG_IS_PREDICTIVE) != 0);
+            if has_predictive {
+                // We assume max 100 columns and 50 minicolumns
+                use std::sync::atomic::{AtomicU64, Ordering};
+                let num_minicolumns = 100 * 50;
+                let minicolumn_winners: Vec<AtomicU64> = (0..num_minicolumns).map(|_| AtomicU64::new(0)).collect();
+
+                self.neurons.par_iter().for_each(|n| {
+                    let dyn_thresh = Self::compute_dynamic_threshold(n);
+                    if n.is_alive == 1 && n.current_voltage > dyn_thresh && (n.type_ == 0 || n.type_ == 2) {
+                        let idx = (n.column_id as usize) * 50 + (n.minicolumn_id as usize);
+                        if idx < minicolumn_winners.len() {
+                            let is_pred = (n.status_flags & crate::engine::constants::FLAG_IS_PREDICTIVE) != 0;
+                            let effective_v = if is_pred { n.current_voltage + 1000.0 } else { n.current_voltage };
+
+                            // Shift voltage to be strictly positive for monotonic f32 -> u32 conversion
+                            let shifted_v = effective_v + 1000.0;
+                            let v_bits = shifted_v.to_bits() as u64;
+                            let pred_bit = if is_pred { 1u64 } else { 0u64 };
+                            let id_bits = (n.id as u64) & 0x7FFFFFFF;
+
+                            // We invert the ID so lower ID wins ties (higher overall packed value)
+                            let inv_id = 0x7FFFFFFF - id_bits;
+
+                            // Pack: [32 bit voltage][1 bit pred][31 bit inv_id]
+                            let candidate_val = (v_bits << 32) | (pred_bit << 31) | inv_id;
+
+                            let atomic = &minicolumn_winners[idx];
+                            let mut current = atomic.load(Ordering::Relaxed);
+                            loop {
+                                if candidate_val <= current {
+                                    break;
+                                }
+                                match atomic.compare_exchange_weak(current, candidate_val, Ordering::Relaxed, Ordering::Relaxed) {
+                                    Ok(_) => break,
+                                    Err(actual) => current = actual,
+                                }
                             }
-                            match atomic.compare_exchange_weak(current, candidate_val, Ordering::Relaxed, Ordering::Relaxed) {
-                                Ok(_) => break,
-                                Err(actual) => current = actual,
+                        }
+                    }
+                });
+
+                self.neurons.par_iter_mut().for_each(|n| {
+                    if n.is_alive == 1 && (n.type_ == 0 || n.type_ == 2) {
+                        let idx = (n.column_id as usize) * 50 + (n.minicolumn_id as usize);
+                        if idx < minicolumn_winners.len() {
+                            let winner_val = minicolumn_winners[idx].load(Ordering::Relaxed);
+                            if winner_val != 0 {
+                                let winner_was_predictive = ((winner_val >> 31) & 1) == 1;
+                                let winner_inv_id = (winner_val & 0x7FFFFFFF) as u32;
+                                let winner_id = 0x7FFFFFFF - winner_inv_id;
+
+                                // Surprise bursting: omit lateral inhibition unless a predictive neuron won
+                                if winner_was_predictive && n.id != winner_id {
+                                    n.status_flags |= crate::engine::constants::FLAG_IS_INHIBITED;
+                                    n.current_voltage = n.resting_voltage - 10.0;
+                                    n.refractory_time_left = 5.0;
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+
+            if !self.kwta_groups.is_empty() {
+                let n_len = self.neurons.len();
+                let mut cands: Vec<(usize, f32)> = Vec::new();
+                for group in &self.kwta_groups {
+                    cands.clear();
+                    let end = (group.start + group.len).min(n_len);
+                    for i in group.start..end {
+                        let n = &self.neurons[i];
+                        if n.is_alive == 1
+                            && (n.status_flags & crate::engine::constants::FLAG_IS_INHIBITED) == 0
+                            && n.refractory_time_left <= 0.0
+                        {
+                            let dyn_thresh = Self::compute_dynamic_threshold(n);
+                            if n.current_voltage > dyn_thresh {
+                                cands.push((i, n.current_voltage - dyn_thresh));
+                            }
+                        }
+                    }
+                    if cands.len() > group.k {
+                        if group.k > 0 {
+                            cands.sort_by(|a, b| b.1.total_cmp(&a.1));
+                        }
+                        for &(loser_idx, _) in &cands[group.k..] {
+                            let n = &mut self.neurons[loser_idx];
+                            n.status_flags |= crate::engine::constants::FLAG_IS_INHIBITED;
+                            n.current_voltage = n.resting_voltage - 10.0;
+                            n.refractory_time_left = 5.0;
+                        }
+                    }
+                }
+            }
+
+            if self.neurons.len() <= chunk_size {
+                unsafe {
+                    crate::engine::ffi::tick_neuron_spike_cpu_batch(
+                        self.neurons.as_mut_ptr(),
+                        self.neurons.len() as libc::c_int,
+                        env,
+                        current_tick,
+                    );
+                }
+            } else {
+                self.neurons.par_chunks_mut(chunk_size).for_each(|chunk| {
+                    unsafe {
+                        crate::engine::ffi::tick_neuron_spike_cpu_batch(
+                            chunk.as_mut_ptr(),
+                            chunk.len() as libc::c_int,
+                            env,
+                            current_tick,
+                        );
+                    }
+                });
+            }
+
+            // Fast event-driven CSR synapse subset dispatch when eligible, otherwise dense fallback.
+            let stdp_active = env.stdp_learning_rate > 0.0;
+            if self.event_index.eligible
+                && self.event_index.neuron_len == self.neurons.len()
+                && self.event_index.syn_len == self.synapses.len()
+            {
+                let idx_state = &mut self.event_index;
+                for (u, n) in self.neurons.iter().enumerate() {
+                    if n.last_spike_tick == current_tick {
+                        let o_start = idx_state.out_offsets[u];
+                        let o_end = idx_state.out_offsets[u + 1];
+                        for &sid in &idx_state.out_syn_ids[o_start..o_end] {
+                            let s_idx = sid as usize;
+                            if idx_state.in_active[s_idx] == 0 {
+                                idx_state.in_active[s_idx] = 1;
+                                idx_state.active_syn_ids.push(sid);
+                            }
+                        }
+                        if stdp_active {
+                            let (in_s, in_e) = idx_state.in_ranges[u];
+                            for sid in in_s..in_e {
+                                let s_idx = sid as usize;
+                                if idx_state.in_active[s_idx] == 0 {
+                                    idx_state.in_active[s_idx] = 1;
+                                    idx_state.active_syn_ids.push(sid);
+                                }
+                            }
+                        }
+                    } else if stdp_active && n.spikes_in_last_window > crate::engine::constants::SYNAPSE_SCALING_HIGH {
+                        let (in_s, in_e) = idx_state.in_ranges[u];
+                        for sid in in_s..in_e {
+                            let s_idx = sid as usize;
+                            if idx_state.in_active[s_idx] == 0 {
+                                idx_state.in_active[s_idx] = 1;
+                                idx_state.active_syn_ids.push(sid);
                             }
                         }
                     }
                 }
-            });
-
-            self.neurons.par_iter_mut().for_each(|n| {
-                if n.is_alive == 1 && (n.type_ == 0 || n.type_ == 2) {
-                    let idx = (n.column_id as usize) * 50 + (n.minicolumn_id as usize);
-                    if idx < minicolumn_winners.len() {
-                        let winner_val = minicolumn_winners[idx].load(Ordering::Relaxed);
-                        if winner_val != 0 {
-                            let winner_was_predictive = ((winner_val >> 31) & 1) == 1;
-                            let winner_inv_id = (winner_val & 0x7FFFFFFF) as u32;
-                            let winner_id = 0x7FFFFFFF - winner_inv_id;
-                            
-                            // Surprise bursting: omit lateral inhibition unless a predictive neuron won
-                            if winner_was_predictive && n.id != winner_id {
-                                n.status_flags |= crate::engine::constants::FLAG_IS_INHIBITED;
-                                n.current_voltage = n.resting_voltage - 10.0;
-                                n.refractory_time_left = 5.0;
-                            }
+                if !idx_state.active_syn_ids.is_empty() {
+                    unsafe {
+                        crate::engine::ffi::tick_synapses_cpu_subset(
+                            self.synapses.as_mut_ptr(),
+                            idx_state.active_syn_ids.as_ptr(),
+                            idx_state.active_syn_ids.len() as libc::c_int,
+                            self.neurons.as_mut_ptr(),
+                            env,
+                            current_tick,
+                        );
+                    }
+                    let mut write = 0usize;
+                    let total = idx_state.active_syn_ids.len();
+                    for read in 0..total {
+                        let sid = idx_state.active_syn_ids[read];
+                        let s = &self.synapses[sid as usize];
+                        let keep = s.weight >= SYNAPSE_TOMBSTONE_THRESHOLD
+                            && (s.ticks_until_delivery > 0
+                                || s.neurotransmitter_buffer > 0.0
+                                || s.eligibility_q12 != 0
+                                || s.synaptic_cache_q11 != 0);
+                        if keep {
+                            idx_state.active_syn_ids[write] = sid;
+                            write += 1;
+                        } else {
+                            idx_state.in_active[sid as usize] = 0;
                         }
                     }
+                    idx_state.active_syn_ids.truncate(write);
                 }
-            });
-            
-            self.neurons.par_chunks_mut(chunk_size).for_each(|chunk| {
-                unsafe { 
-                    crate::engine::ffi::tick_neuron_spike_cpu_batch(chunk.as_mut_ptr(), chunk.len() as libc::c_int, env, current_tick); 
-                }
-            });
+            } else {
+                // Build 1-byte/neuron L1-resident activity mask so idle synapses skip touching BaseNeuron*.
+                let activity_flags: Vec<u8> = self
+                    .neurons
+                    .iter()
+                    .map(|n| {
+                        let mut flags = if n.last_spike_tick == current_tick { 0x01 } else { 0 };
+                        if stdp_active {
+                            if n.spikes_in_last_window > crate::engine::constants::SYNAPSE_SCALING_HIGH {
+                                flags |= 0x02;
+                            } else if n.spikes_in_last_window < crate::engine::constants::SYNAPSE_SCALING_LOW {
+                                flags |= 0x04;
+                            }
+                        }
+                        flags
+                    })
+                    .collect();
 
-            // Convert pointer to usize to make it trivially Send+Sync
-            let neurons_ptr_usize = self.neurons.as_mut_ptr() as usize;
-            
-            let syn_chunk_size = 2048;
-            self.synapses.par_chunks_mut(syn_chunk_size).for_each(|chunk| {
-                let ptr = neurons_ptr_usize as *mut crate::engine::ffi::BaseNeuron;
-                unsafe { 
-                    crate::engine::ffi::tick_synapses_cpu_batch(chunk.as_mut_ptr(), chunk.len() as libc::c_int, ptr, env, current_tick); 
+                // Convert pointer to usize to make it trivially Send+Sync
+                let neurons_ptr_usize = self.neurons.as_mut_ptr() as usize;
+                let flags_ptr_usize = activity_flags.as_ptr() as usize;
+
+                let syn_chunk_size = crate::engine::constants::SYNAPSE_PAR_CHUNK_SIZE;
+                if self.synapses.len() <= syn_chunk_size {
+                    let ptr = neurons_ptr_usize as *mut crate::engine::ffi::BaseNeuron;
+                    let fptr = flags_ptr_usize as *const u8;
+                    unsafe {
+                        crate::engine::ffi::tick_synapses_cpu_batch_indexed(
+                            self.synapses.as_mut_ptr(),
+                            self.synapses.len() as libc::c_int,
+                            ptr,
+                            fptr,
+                            env,
+                            current_tick,
+                        );
+                    }
+                } else {
+                    self.synapses.par_chunks_mut(syn_chunk_size).for_each(|chunk| {
+                        let ptr = neurons_ptr_usize as *mut crate::engine::ffi::BaseNeuron;
+                        let fptr = flags_ptr_usize as *const u8;
+                        unsafe {
+                            crate::engine::ffi::tick_synapses_cpu_batch_indexed(
+                                chunk.as_mut_ptr(),
+                                chunk.len() as libc::c_int,
+                                ptr,
+                                fptr,
+                                env,
+                                current_tick,
+                            );
+                        }
+                    });
                 }
-            });
+            }
         }
         
         #[cfg(not(target_os = "macos"))]
@@ -549,6 +836,7 @@ impl NetworkGraph {
     }
 
     pub fn connect(&mut self, source_id: u32, target_id: u32, weight: f32, branch_id: u8, is_inhibitory: bool, is_myelinated: bool) {
+        self.event_index.eligible = false;
         let weight = if is_inhibitory { weight.abs() } else { weight }; // B3: Dale's Law (sign in flags, weight >= 0)
         let branch_idx = branch_id & crate::engine::constants::SYNAPSE_BRANCH_MASK; // B16: Full 4-bit branch mask (0..15)
         let mut flags = branch_idx; // Bits 0-3
@@ -598,6 +886,40 @@ impl NetworkGraph {
         
         self.synapses.push(synapse);
     }
+
+    /// Connects an excitatory unsupervised STDP synapse (ignores global dopamine modulation).
+    pub fn connect_unsupervised(&mut self, source_id: u32, target_id: u32, weight: f32, branch_id: u8, is_myelinated: bool) {
+        self.connect(source_id, target_id, weight, branch_id, false, is_myelinated);
+        if let Some(syn) = self.synapses.last_mut() {
+            syn.flags |= SYNAPSE_FLAG_UNSUPERVISED;
+        }
+    }
+
+    /// Propagates updated STDP weights from one winning column's contiguous synapse span to sibling columns (Option A weight-sharing).
+    pub fn sync_shared_synapse_spans(&mut self, winner_start: usize, slot_len: usize, sibling_starts: &[usize]) {
+        if slot_len == 0 || winner_start + slot_len > self.synapses.len() {
+            return;
+        }
+        let n_len = self.neurons.len();
+        for &sib_start in sibling_starts {
+            if sib_start == winner_start || sib_start + slot_len > self.synapses.len() {
+                continue;
+            }
+            let tgt_id = self.synapses[sib_start].target_id as usize;
+            let mut delta_w = 0.0f32;
+            for k in 0..slot_len {
+                let w = self.synapses[winner_start + k].weight.clamp(MIN_SYNAPSE_WEIGHT, MAX_SYNAPSE_WEIGHT);
+                let old_w = self.synapses[sib_start + k].weight;
+                if old_w >= SYNAPSE_TOMBSTONE_THRESHOLD {
+                    self.synapses[sib_start + k].weight = w;
+                    delta_w += w - old_w;
+                }
+            }
+            if tgt_id < n_len {
+                self.neurons[tgt_id].total_in_weight = (self.neurons[tgt_id].total_in_weight + delta_w).max(0.0);
+            }
+        }
+    }
     
     // Background Service: Astrocyte (Garbage Collector & Support)
     pub fn run_astrocyte_service(&mut self, env: &crate::engine::ffi::Environment) {
@@ -614,6 +936,7 @@ impl NetworkGraph {
 
     // Background Service: Microglia (Immune System / Firewall / Pruning)
     pub fn run_microglia_service(&mut self, current_tick: u32) {
+        self.event_index.eligible = false;
         unsafe {
             crate::engine::ffi::launch_microglia_service(
                 self.neurons.as_mut_ptr(),

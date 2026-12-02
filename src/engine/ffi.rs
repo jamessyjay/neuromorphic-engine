@@ -178,6 +178,22 @@ extern "C" {
     pub fn tick_neuron_prepare_cpu_batch(neurons: *mut BaseNeuron, count: libc::c_int, env: Environment, current_tick: u32);
     pub fn tick_neuron_spike_cpu_batch(neurons: *mut BaseNeuron, count: libc::c_int, env: Environment, current_tick: u32);
     pub fn tick_synapses_cpu_batch(synapses: *mut Synapse, count: libc::c_int, neurons: *mut BaseNeuron, env: Environment, current_tick: u32);
+    pub fn tick_synapses_cpu_batch_indexed(
+        synapses: *mut Synapse,
+        count: libc::c_int,
+        neurons: *mut BaseNeuron,
+        neuron_activity_flags: *const u8,
+        env: Environment,
+        current_tick: u32,
+    );
+    pub fn tick_synapses_cpu_subset(
+        synapses: *mut Synapse,
+        active_ids: *const u32,
+        active_count: libc::c_int,
+        neurons: *mut BaseNeuron,
+        env: Environment,
+        current_tick: u32,
+    );
 
     pub fn init_neuron(neuron: *mut BaseNeuron, id: u32, type_: NeuronType, seed: u32);
     pub fn synchronize_device();

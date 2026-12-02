@@ -4,18 +4,19 @@ pub mod scorecard;
 use crate::engine::constants::{
     AMPK_ATP_GATE_RATIO, ATP_STRESS_THRESHOLD, BRANCH_TYPE_BASAL, DEFAULT_DOPAMINE,
     DEFAULT_GLUCOSE, DEFAULT_LIGHT, DEFAULT_OXYGEN, DEFAULT_TOXINS, EVAL_AXIS1_ID,
-    EVAL_AXIS1_MAX_POINTS, EVAL_AXIS2_ID, EVAL_AXIS2_MAX_POINTS, EVAL_AXIS3_ID,
-    EVAL_AXIS3_MAX_POINTS, EVAL_AXIS4_ID, EVAL_AXIS4_MAX_POINTS, EVAL_AXIS5_ID,
-    EVAL_AXIS5_MAX_POINTS, EVAL_AXIS6_ID, EVAL_AXIS6_MAX_POINTS, EVAL_AXIS7_ID,
-    EVAL_AXIS7_LAYOUT_POINTS, EVAL_AXIS7_MAX_POINTS, EVAL_CRIT_AXONAL_DELAY, EVAL_CRIT_DG,
-    EVAL_CRIT_DS, EVAL_CRIT_EARLY_TICKS, EVAL_CRIT_HOP_TICKS, EVAL_CRIT_LAMBDA_MAX,
-    EVAL_CRIT_LAMBDA_MIN, EVAL_CRIT_LATE_TICKS, EVAL_CRIT_NOISE_SCALE, EVAL_CRIT_NUM_E,
-    EVAL_CRIT_NUM_I, EVAL_CRIT_O2, EVAL_CRIT_PULSE_FANOUT, EVAL_CRIT_PULSE_MAX_INTERVAL,
-    EVAL_CRIT_PULSE_MIN_INTERVAL, EVAL_CRIT_PULSE_MV, EVAL_CRIT_P_EE, EVAL_CRIT_P_EI,
-    EVAL_CRIT_P_IE, EVAL_CRIT_P_II, EVAL_CRIT_RATE_MAX_HZ, EVAL_CRIT_RATE_MIN_HZ,
-    EVAL_CRIT_STDP_LR, EVAL_CRIT_SUPPLY_RATE, EVAL_CRIT_TICKS, EVAL_CRIT_TILE_COORD,
-    EVAL_CRIT_W_EE_SUB, EVAL_CRIT_W_EE_SUP, EVAL_CRIT_W_EI, EVAL_CRIT_W_IE, EVAL_CRIT_W_II,
-    EVAL_INV_U_DRIVE_MV, EVAL_INV_U_DRIVE_PROB, EVAL_INV_U_HYPER_WAKEFULNESS, EVAL_INV_U_HYPO_GLUCOSE, EVAL_INV_U_HYPO_O2,
+    EVAL_AXIS1_MAX_POINTS, EVAL_AXIS2_ID, EVAL_AXIS2_MAX_POINTS, EVAL_AXIS3_FEWSHOT_RATIO,
+    EVAL_AXIS3_ID, EVAL_AXIS3_MAX_POINTS, EVAL_AXIS3_STAGE3B_TARGET_ACC, EVAL_AXIS4_ID,
+    EVAL_AXIS4_MAX_POINTS, EVAL_AXIS5_ID, EVAL_AXIS5_MAX_POINTS, EVAL_AXIS6_ID,
+    EVAL_AXIS6_MAX_POINTS, EVAL_AXIS7_ID, EVAL_AXIS7_LAYOUT_POINTS, EVAL_AXIS7_MAX_POINTS,
+    EVAL_CRIT_AXONAL_DELAY, EVAL_CRIT_DG, EVAL_CRIT_DS, EVAL_CRIT_EARLY_TICKS, EVAL_CRIT_HOP_TICKS,
+    EVAL_CRIT_LAMBDA_MAX, EVAL_CRIT_LAMBDA_MIN, EVAL_CRIT_LATE_TICKS, EVAL_CRIT_NOISE_SCALE,
+    EVAL_CRIT_NUM_E, EVAL_CRIT_NUM_I, EVAL_CRIT_O2, EVAL_CRIT_PULSE_FANOUT,
+    EVAL_CRIT_PULSE_MAX_INTERVAL, EVAL_CRIT_PULSE_MIN_INTERVAL, EVAL_CRIT_PULSE_MV,
+    EVAL_CRIT_P_EE, EVAL_CRIT_P_EI, EVAL_CRIT_P_IE, EVAL_CRIT_P_II, EVAL_CRIT_RATE_MAX_HZ,
+    EVAL_CRIT_RATE_MIN_HZ, EVAL_CRIT_STDP_LR, EVAL_CRIT_SUPPLY_RATE, EVAL_CRIT_TICKS,
+    EVAL_CRIT_TILE_COORD, EVAL_CRIT_W_EE_SUB, EVAL_CRIT_W_EE_SUP, EVAL_CRIT_W_EI,
+    EVAL_CRIT_W_IE, EVAL_CRIT_W_II, EVAL_INV_U_DRIVE_MV, EVAL_INV_U_DRIVE_PROB,
+    EVAL_INV_U_HYPER_WAKEFULNESS, EVAL_INV_U_HYPO_GLUCOSE, EVAL_INV_U_HYPO_O2,
     EVAL_INV_U_LTP_HYPO_O2, EVAL_INV_U_MEASURE_TICKS, EVAL_INV_U_NOISE_SCALE,
     EVAL_INV_U_NORMO_MAX_HZ, EVAL_INV_U_NORMO_MIN_HZ, EVAL_INV_U_NUM_E, EVAL_INV_U_NUM_I,
     EVAL_INV_U_PAIR_BASELINE_TICK, EVAL_INV_U_PAIR_COUNT, EVAL_INV_U_PAIR_INIT_W,
@@ -24,8 +25,9 @@ use crate::engine::constants::{
     EVAL_INV_U_P_CONN, EVAL_INV_U_STDP_LR, EVAL_INV_U_WARMUP_TICKS, EVAL_INV_U_W_EE,
     EVAL_INV_U_W_EI, EVAL_INV_U_W_IE, EVAL_INV_U_W_II, EVAL_LLTP_FROZEN_TOL,
     EVAL_LLTP_MIN_CONSOLIDATED_DW, EVAL_MAX_TIER, EVAL_MNIST_TEST_COUNT, EVAL_MNIST_TRAIN_COUNT,
-    EVAL_PROBE_RNG_SEED, EVAL_ZERO_POINTS, HIGH_DOPAMINE, NETWORK_GRACE_PERIOD_TICKS,
-    PROXIMAL_BRANCH_COUNT, SECONDS_PER_TICK, WAKEFULNESS_BASELINE,
+    EVAL_PROBE_RNG_SEED, EVAL_ZERO_POINTS, HIGH_DOPAMINE, METRIC_MAX_F32,
+    MNIST_FEWSHOT_SPLIT_IMAGES, NETWORK_GRACE_PERIOD_TICKS, PROXIMAL_BRANCH_COUNT,
+    SECONDS_PER_TICK, WAKEFULNESS_BASELINE,
 };
 use crate::engine::ffi::{
     init_neuron, BaseNeuron, Compartment, Environment, NeuronType, Synapse,
@@ -34,6 +36,7 @@ use crate::eval::anti_cheat::{
     audit_environment_and_layouts, env_bounds_valid, layouts_valid, EvalProtocolFlags,
 };
 use crate::eval::scorecard::{AxisScore, EvalScorecard, MetricCheck};
+use crate::mnist::pipeline::{MnistAblation, MnistArch, MnistPipeline};
 use crate::mnist::MnistDataset;
 use crate::network::graph::NetworkGraph;
 use rand::rngs::StdRng;
@@ -581,6 +584,65 @@ fn probe_diffusive_astrocyte_criticality() -> MetricCheck {
     }
 }
 
+fn probe_phase3_online_mnist(data_dir: &str) -> (bool, Vec<MetricCheck>) {
+    let mnist_check = probe_mnist_dataset(data_dir);
+    let ds = match MnistDataset::load_from_dir(data_dir) {
+        Ok(ds) => ds,
+        Err(_) => return (false, vec![mnist_check]),
+    };
+
+    let mut pipeline = MnistPipeline::new(MnistArch::Stage3B { shared_weights: true }, MnistAblation::None);
+    let total_train = ds.train.images.len();
+    let mut fewshot_acc = EVAL_ZERO_POINTS;
+
+    for (idx, (img, &lbl)) in ds.train.images.iter().zip(ds.train.labels.iter()).enumerate() {
+        let res = pipeline.present_image(img, lbl, true, false, |_, _, _, _, _| {});
+        if (idx + 1) % 10_000 == 0 || idx + 1 == total_train {
+            println!(
+                "[EVAL AXIS 3] Trained {}/{} | Rolling(100): {:.1}% | Target ATP: {:.1}",
+                idx + 1,
+                total_train,
+                pipeline.rolling_accuracy(),
+                res.target_atp
+            );
+        }
+        if idx + 1 == MNIST_FEWSHOT_SPLIT_IMAGES {
+            let (acc, fs_silent, fs_atp) = pipeline.evaluate_t10k_snapshot(&ds.test.images, &ds.test.labels);
+            fewshot_acc = acc;
+            println!(
+                "[EVAL AXIS 3] 20%-Data Snapshot @ {}: t10k={:.2}% | SilentOut={:.2}% | Target ATP={:.1}",
+                idx + 1,
+                fewshot_acc,
+                fs_silent,
+                fs_atp
+            );
+        }
+    }
+
+    let (final_acc, silent_pct, mean_atp) = pipeline.evaluate_t10k_snapshot(&ds.test.images, &ds.test.labels);
+    let fewshot_ratio = if final_acc > 0.0 { fewshot_acc / final_acc } else { 0.0 };
+
+    let final_check = MetricCheck {
+        name: "Stage 3B Unseen t10k Accuracy (60k Online Stream)".to_string(),
+        value: format!("{:.2}% (SilentOut={:.2}%, Target ATP={:.1})", final_acc, silent_pct, mean_atp),
+        target: format!(">= {:.1}% & SilentOut < 5.0%", EVAL_AXIS3_STAGE3B_TARGET_ACC),
+        passed: final_acc >= EVAL_AXIS3_STAGE3B_TARGET_ACC && silent_pct < 5.0,
+    };
+    let fewshot_check = MetricCheck {
+        name: "20%-Data Few-Shot Acquisition Ratio (12k / 60k)".to_string(),
+        value: format!(
+            "{:.1}% ({:.2}% / {:.2}%)",
+            fewshot_ratio * METRIC_MAX_F32,
+            fewshot_acc,
+            final_acc
+        ),
+        target: format!(">= {:.0}%", EVAL_AXIS3_FEWSHOT_RATIO * METRIC_MAX_F32),
+        passed: fewshot_ratio >= EVAL_AXIS3_FEWSHOT_RATIO,
+    };
+    let passed = mnist_check.passed && final_check.passed && fewshot_check.passed;
+    (passed, vec![mnist_check, final_check, fewshot_check])
+}
+
 pub fn run_eval_tier(
     tier: u8,
     default_env: &Environment,
@@ -642,15 +704,26 @@ pub fn run_eval_tier(
         metrics: vec![inv_u_check, crit_check],
     };
 
-    let mnist_check = probe_mnist_dataset(data_dir);
+    let (axis3_passed, axis3_status, axis3_metrics) = if tier == 0 {
+        let mnist_check = probe_mnist_dataset(data_dir);
+        (false, "Pending (Tier 1+)".to_string(), vec![mnist_check])
+    } else {
+        let (passed, metrics) = probe_phase3_online_mnist(data_dir);
+        let status = if passed { "PASS" } else { "FAIL" }.to_string();
+        (passed, status, metrics)
+    };
     let axis3 = AxisScore {
         id: EVAL_AXIS3_ID,
         name: "Online Few-Shot Acquisition".to_string(),
         max_points: EVAL_AXIS3_MAX_POINTS,
-        earned_points: EVAL_ZERO_POINTS,
-        passed: false,
-        status: "Pending (Phase 3)".to_string(),
-        metrics: vec![mnist_check],
+        earned_points: if axis3_passed {
+            EVAL_AXIS3_MAX_POINTS
+        } else {
+            EVAL_ZERO_POINTS
+        },
+        passed: axis3_passed,
+        status: axis3_status,
+        metrics: axis3_metrics,
     };
 
     let axis4 = AxisScore {

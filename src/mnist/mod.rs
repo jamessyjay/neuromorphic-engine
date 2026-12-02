@@ -1,3 +1,6 @@
+pub mod pipeline;
+pub mod retina;
+
 use std::fs::File;
 use std::io::{BufReader, Error, ErrorKind, Read, Result};
 use std::path::{Path, PathBuf};

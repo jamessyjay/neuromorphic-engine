@@ -1,7 +1,7 @@
-import { layerVisibility, colorMode, setColorMode, nodeMap, currentEnv } from './state.js';
-import { FLAG_IS_PREDICTIVE, FLAG_IS_INHIBITED } from './config.js';
-import { getWs } from './network.js';
-import { smoothedPredictions, lastDisplayedWinner, winnerHoldTicks, setLastDisplayedWinner, setWinnerHoldTicks } from './state.js';
+import { layerVisibility, colorMode, setColorMode, nodeMap, currentEnv } from './state.js?v=2';
+import { TYPE_COLORS, LAYER_COLORS, LAYER_NAMES, FLAG_IS_PREDICTIVE, FLAG_IS_INHIBITED } from './config.js?v=2';
+import { getWs } from './network.js?v=2';
+import { smoothedPredictions, lastDisplayedWinner, winnerHoldTicks, setLastDisplayedWinner, setWinnerHoldTicks } from './state.js?v=2';
 
 export let retinaCtx = null;
 
@@ -16,6 +16,7 @@ export function getLayerName(layerId) {
         case 4: return "L4 - Input";
         case 2: return "L2/3 - Identity";
         case 1: return "L1 - Feedback";
+        case 0: return "L0 - Retina";
         default: return "Unknown";
     }
 }
@@ -23,6 +24,7 @@ export function getLayerName(layerId) {
 export function getTypeName(typeId) {
     switch(typeId) {
         case 0: return "Pyramidal";
+        case 1: return "Bipolar";
         case 2: return "Interneuron";
         case 3: return "Pacemaker";
         case 4: return "Purkinje";
@@ -35,8 +37,8 @@ export function getTypeName(typeId) {
 export function toggleColorMode() {
     setColorMode(colorMode === 'type' ? 'layer' : 'type');
     document.getElementById('current-color-mode').innerText = colorMode.toUpperCase();
-    document.getElementById('legend-type').style.display = colorMode === 'type' ? 'block' : 'none';
-    document.getElementById('legend-layer').style.display = colorMode === 'layer' ? 'block' : 'none';
+    buildLegend();
+    updateLegendCounts();
 }
 
 export function showPassport(node) {
@@ -164,21 +166,42 @@ export function buildLegend() {
     const container = document.getElementById('legend-content');
     if (!container) return;
     container.innerHTML = '';
-    const names = {0:"PYRAMIDAL", 1:"BIPOLAR", 2:"INTERNEURON", 3:"PACEMAKER", 4:"PURKINJE", 5:"PHOTORECEPTOR", 6:"NOCICEPTOR", dead_calcium:"DEAD (CALCIUM)", dead_atp:"DEAD (STARVED)", dead_regen:"REGENERATING", dead:"DEAD (OTHER)"};
-    
-    import('./config.js').then(config => {
-        Object.keys(config.TYPE_COLORS).forEach(k => {
-            const item = document.createElement('div'); 
+    if (colorMode === 'layer') {
+        Object.keys(LAYER_COLORS).forEach(k => {
+            const item = document.createElement('div');
             item.className = 'legend-item';
-            item.innerHTML = `<div class="color-dot" style="background-color: #${config.TYPE_COLORS[k].getHexString()}"></div>
-                              <span class="label">${names[k]}</span>
-                              <span id="count-${k}" class="pop-count">[0]</span>`;
+            item.innerHTML = `<div class="color-dot" style="background-color: #${LAYER_COLORS[k].getHexString()}"></div>
+                              <span class="label">${LAYER_NAMES[k] || `L${k}`}</span>
+                              <span id="count-layer-${k}" class="pop-count">[0]</span>`;
             container.appendChild(item);
         });
+        return;
+    }
+    const names = {0:"PYRAMIDAL", 1:"BIPOLAR", 2:"INTERNEURON", 3:"PACEMAKER", 4:"PURKINJE", 5:"PHOTORECEPTOR", 6:"NOCICEPTOR", dead_calcium:"DEAD (CALCIUM)", dead_atp:"DEAD (STARVED)", dead_regen:"REGENERATING", dead:"DEAD (OTHER)"};
+    Object.keys(TYPE_COLORS).forEach(k => {
+        const item = document.createElement('div');
+        item.className = 'legend-item';
+        item.innerHTML = `<div class="color-dot" style="background-color: #${TYPE_COLORS[k].getHexString()}"></div>
+                          <span class="label">${names[k]}</span>
+                          <span id="count-${k}" class="pop-count">[0]</span>`;
+        container.appendChild(item);
     });
 }
 
 export function updateLegendCounts() {
+    if (colorMode === 'layer') {
+        const counts = {0:0, 1:0, 2:0, 4:0, 5:0, 6:0};
+        nodeMap.forEach(n => {
+            if (counts[n.layerId] !== undefined) {
+                counts[n.layerId]++;
+            }
+        });
+        Object.keys(counts).forEach(l => {
+            const el = document.getElementById(`count-layer-${l}`);
+            if (el) el.innerText = `[${counts[l]}]`;
+        });
+        return;
+    }
     const counts = {0:0, 1:0, 2:0, 3:0, 4:0, 5:0, 6:0, dead:0, dead_calcium:0, dead_atp:0, dead_regen:0};
     nodeMap.forEach(n => { 
         if(!n.isAlive) {

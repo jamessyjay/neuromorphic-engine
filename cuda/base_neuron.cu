@@ -424,6 +424,11 @@ static inline __device__ void process_spike(BaseNeuron* n, Environment env, uint
         n->current_voltage += delta_v;
         if (n->current_voltage > VOLTAGE_MAX_CLAMP) n->current_voltage = VOLTAGE_MAX_CLAMP;
         if (n->current_voltage < VOLTAGE_MIN_CLAMP) n->current_voltage = VOLTAGE_MIN_CLAMP;
+    } else if (n->type == TYPE_BIPOLAR) {
+        // Direct spiking sensory drive for DoG latency retina ganglion cells
+        if (n->external_input > 0.0f) {
+            n->current_voltage = fmaxf(VOLTAGE_MIN_CLAMP, fminf(VOLTAGE_MAX_CLAMP, n->current_voltage + n->external_input));
+        }
     }
 
     // K_ATP metabolic hyperpolarizing brake + spike-frequency adaptation applied before threshold check
@@ -506,12 +511,30 @@ static inline __device__ void process_synapse(Synapse* s, BaseNeuron* source, Ba
     uint8_t is_myelinated = (s->flags & SYNAPSE_FLAG_MYELINATED) != 0;
     uint8_t is_photoreceptor = (s->flags & SYNAPSE_FLAG_PHOTORECEPTOR) != 0;
     uint8_t is_inhibitory = (s->flags & SYNAPSE_FLAG_INHIBITORY) != 0;
+    uint8_t is_unsupervised = (s->flags & SYNAPSE_FLAG_UNSUPERVISED) != 0;
     
     bool just_fired_this_tick = false;
     bool delivered_this_tick = false; // B8: Gates LTD to fire at most once per presynaptic delivery
 
     // Smart Branching: Only read deeper memory if there's actual activity
     uint32_t src_last_spike = source->last_spike_tick; // Single read
+
+    // Idle-synapse fast skip for sparse latency-coded waves when no delivery, trace, or window scaling applies
+    if (!is_photoreceptor && !is_inhibitory
+        && src_last_spike != current_tick
+        && s->ticks_until_delivery == 0
+        && s->neurotransmitter_buffer == 0.0f
+        && s->eligibility_q12 == 0
+        && s->synaptic_cache_q11 == 0
+        && target->last_spike_tick != current_tick
+        && (stdp_lr <= 0.0f
+            || ((is_unsupervised || s->energy_budget_q8 > DEFAULT_ENERGY_BUDGET_Q8)
+                && target->spikes_in_last_window <= SYNAPSE_SCALING_HIGH)
+            || (target->spikes_in_last_window >= SYNAPSE_SCALING_LOW
+                && target->spikes_in_last_window <= SYNAPSE_SCALING_HIGH))
+        && s->weight >= MIN_SYNAPSE_WEIGHT && s->weight <= MAX_SYNAPSE_WEIGHT) {
+        return;
+    }
     
     if (src_last_spike == current_tick || is_photoreceptor) {
         if (is_photoreceptor) {
@@ -542,7 +565,7 @@ static inline __device__ void process_synapse(Synapse* s, BaseNeuron* source, Ba
         } else {
             int branch_id = s->flags & SYNAPSE_BRANCH_MASK;
             bool reliability_failed = false;
-            if (s->weight < SYNAPSE_RELIABILITY_THRESHOLD) {
+            if (s->weight < SYNAPSE_RELIABILITY_THRESHOLD && s->energy_budget_q8 <= DEFAULT_ENERGY_BUDGET_Q8) {
                 float failure_roll = (float)((current_tick + s->source_id + s->target_id) % RANDOM_MODULO_BASE) / (float)RANDOM_MODULO_BASE;
                 if (failure_roll > SYNAPSE_RELIABILITY_THRESHOLD) {
                     s->neurotransmitter_buffer *= SYNAPSE_RELIABILITY_PENALTY;
@@ -616,7 +639,9 @@ static inline __device__ void process_synapse(Synapse* s, BaseNeuron* source, Ba
 
     if (is_inhibitory) {
         // Vogels/Massey homeostatic iSTDP regulating target->ema_firing_rate toward ISTDP_TARGET_RATE_HZ
-        if (stdp_lr > 0.0f && (delivered_this_tick || target->last_spike_tick == current_tick)) {
+        if (stdp_lr > 0.0f
+            && (is_unsupervised || dopamine != 0.0f || s->energy_budget_q8 <= DEFAULT_ENERGY_BUDGET_Q8)
+            && (delivered_this_tick || target->last_spike_tick == current_tick)) {
             float rate_error = (target->ema_firing_rate - ISTDP_TARGET_RATE_HZ) / ISTDP_TARGET_RATE_HZ;
             rate_error = fmaxf(-1.0f, fminf(ISTDP_MAX_RATE_ERROR, rate_error));
             float dw_inh = 0.0f;
@@ -672,8 +697,8 @@ static inline __device__ void process_synapse(Synapse* s, BaseNeuron* source, Ba
                     // Causal LTP eligibility
                     e_ij += source->spike_trace * branch_gate * head_room;
                 }
-                if (delivered_this_tick && src_last_spike > 0 && target->last_spike_tick < src_last_spike) {
-                    // Acausal LTD eligibility (fires strictly once on axonal delivery tick)
+                if (delivered_this_tick && src_last_spike > 0 && target->last_spike_tick > 0 && target->last_spike_tick < src_last_spike && (src_last_spike - target->last_spike_tick) <= LTP_TIME_WINDOW) {
+                    // Acausal LTD eligibility (fires strictly once on axonal delivery tick within biophysical LTD window)
                     float ltd_damp = (s->weight < STDP_LTD_DAMP_THRESHOLD) ? 1.0f : STDP_LTD_HIGH_WEIGHT_DAMP;
                     e_ij -= STDP_LTD_TO_LTP_RATIO * target->spike_trace * branch_gate * ltd_damp * (1.0f + weight_factor);
                 }
@@ -683,21 +708,22 @@ static inline __device__ void process_synapse(Synapse* s, BaseNeuron* source, Ba
             e_ij = (float)e_q / ELIGIBILITY_Q12_SCALE;
 
             // Stage 2: Neuromodulated transfer from eligibility into transient E-LTP cache w_trans (Malkin metaplasticity)
-            if (stdp_lr != 0.0f && dopamine != 0.0f && e_q != 0) {
+            float effective_dopamine = is_unsupervised ? 1.0f : dopamine;
+            if (stdp_lr != 0.0f && effective_dopamine != 0.0f && e_q != 0) {
                 float energy_budget = (float)s->energy_budget_q8 / ENERGY_BUDGET_Q8_SCALE;
                 float eta_meta = 1.0f / (1.0f + MALKIN_ALPHA_META * fmaxf(0.0f, energy_budget - MALKIN_BASE_ENERGY));
                 float dw = 0.0f;
-                if (dopamine > 0.0f) {
-                    dw = stdp_lr * STDP_BASE_LTP_GAIN * dopamine * e_ij * eta_meta;
+                if (effective_dopamine > 0.0f) {
+                    dw = stdp_lr * STDP_BASE_LTP_GAIN * effective_dopamine * e_ij * eta_meta;
                 } else {
                     // Anti-Hebbian punishment reversing causal vs acausal polarity
                     if (e_ij > 0.0f) {
                         float base_e = (head_room > 0.0f) ? (e_ij / head_room) : e_ij;
-                        dw = stdp_lr * STDP_BASE_LTP_GAIN * dopamine * base_e
+                        dw = stdp_lr * STDP_BASE_LTP_GAIN * effective_dopamine * base_e
                            * (STDP_PUNISH_LTP_BASE + weight_factor * STDP_PUNISH_LTP_WEIGHT_GAIN) * eta_meta;
                     } else {
                         float raw_ltd = -e_ij / STDP_LTD_TO_LTP_RATIO;
-                        dw = stdp_lr * STDP_BASE_LTD_GAIN * (-dopamine) * raw_ltd
+                        dw = stdp_lr * STDP_BASE_LTD_GAIN * (-effective_dopamine) * raw_ltd
                            * head_room * STDP_PUNISH_LTD_SCALE * eta_meta;
                     }
                 }
@@ -725,11 +751,13 @@ static inline __device__ void process_synapse(Synapse* s, BaseNeuron* source, Ba
             s->synaptic_cache_q11 = c_q;
         }
 
-        // Homeostatic Scaling of Weights (Phase 23) — excitatory only so hyperactive targets do not weaken GABA inhibition
-        if (target->spikes_in_last_window > SYNAPSE_SCALING_HIGH) {
-            s->weight -= SYNAPSE_PENALTY;
-        } else if (target->spikes_in_last_window < SYNAPSE_SCALING_LOW && s->weight < SYNAPSE_RECOVERY_MAX_WEIGHT) {
-            s->weight += SYNAPSE_RECOVERY;
+        // Homeostatic Scaling of Weights (Phase 23) — excitatory only, unsupervised/mature layers keep budget homeostasis instead of silent creep
+        if (stdp_lr > 0.0f) {
+            if (s->energy_budget_q8 <= DEFAULT_ENERGY_BUDGET_Q8 && target->spikes_in_last_window > SYNAPSE_SCALING_HIGH) {
+                s->weight -= SYNAPSE_PENALTY;
+            } else if (!is_unsupervised && s->energy_budget_q8 <= DEFAULT_ENERGY_BUDGET_Q8 && target->spikes_in_last_window < SYNAPSE_SCALING_LOW && s->weight < SYNAPSE_RECOVERY_MAX_WEIGHT) {
+                s->weight += SYNAPSE_RECOVERY;
+            }
         }
     }
 
@@ -1173,6 +1201,51 @@ extern "C" {
     void tick_synapses_cpu_batch(Synapse* synapses, int count, BaseNeuron* neurons, Environment env, uint32_t current_tick) {
         for (int i = 0; i < count; i++) {
             Synapse* s = &synapses[i];
+            if (s->weight < 0.0f) continue;
+            process_synapse(s, &neurons[s->source_id], &neurons[s->target_id], env.stdp_learning_rate, env.dopamine_multiplier, current_tick);
+        }
+    }
+
+    void tick_synapses_cpu_batch_indexed(
+        Synapse* synapses,
+        int count,
+        BaseNeuron* neurons,
+        const uint8_t* neuron_activity_flags,
+        Environment env,
+        uint32_t current_tick
+    ) {
+        for (int i = 0; i < count; i++) {
+            Synapse* s = &synapses[i];
+            if (s->weight < 0.0f) continue;
+            uint8_t src_flags = neuron_activity_flags[s->source_id];
+            uint8_t tgt_flags = neuron_activity_flags[s->target_id];
+            if ((s->flags & SYNAPSE_FLAG_PHOTORECEPTOR) == 0
+                && s->ticks_until_delivery == 0
+                && s->neurotransmitter_buffer == 0.0f
+                && s->eligibility_q12 == 0
+                && s->synaptic_cache_q11 == 0
+                && (src_flags & 0x01) == 0
+                && (tgt_flags & 0x03) == 0
+                && ((tgt_flags & 0x04) == 0
+                    || (s->flags & (SYNAPSE_FLAG_INHIBITORY | SYNAPSE_FLAG_UNSUPERVISED)) != 0
+                    || s->energy_budget_q8 > DEFAULT_ENERGY_BUDGET_Q8)
+                && s->weight >= MIN_SYNAPSE_WEIGHT && s->weight <= MAX_SYNAPSE_WEIGHT) {
+                continue;
+            }
+            process_synapse(s, &neurons[s->source_id], &neurons[s->target_id], env.stdp_learning_rate, env.dopamine_multiplier, current_tick);
+        }
+    }
+
+    void tick_synapses_cpu_subset(
+        Synapse* synapses,
+        const uint32_t* active_ids,
+        int active_count,
+        BaseNeuron* neurons,
+        Environment env,
+        uint32_t current_tick
+    ) {
+        for (int i = 0; i < active_count; i++) {
+            Synapse* s = &synapses[active_ids[i]];
             if (s->weight < 0.0f) continue;
             process_synapse(s, &neurons[s->source_id], &neurons[s->target_id], env.stdp_learning_rate, env.dopamine_multiplier, current_tick);
         }

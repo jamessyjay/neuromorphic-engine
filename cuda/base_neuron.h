@@ -240,6 +240,7 @@ extern "C" {
 #define SYNAPSE_FLAG_INHIBITORY 0x10 // Synapse::flags bit 4: inhibitory GABAergic synapse
 #define SYNAPSE_FLAG_MYELINATED 0x20 // Synapse::flags bit 5: myelinated fast delivery
 #define SYNAPSE_FLAG_PHOTORECEPTOR 0x40 // Synapse::flags bit 6: tonic photoreceptor synapse
+#define SYNAPSE_FLAG_UNSUPERVISED 0x80 // Synapse::flags bit 7: unsupervised STDP (ignores dopamine gate)
 
 // Phase 2 Fixed-Point, Eligibility, Malkin & Layout Defaults
 #define ELIGIBILITY_Q12_SCALE 4096.0f // Q3.12 fixed-point scale for Synapse::eligibility_q12
@@ -433,7 +434,7 @@ typedef struct {
     int16_t synaptic_cache_q11; // Transient E-LTP synaptic cache w_trans in Q4.11 (scale 2048)
     uint16_t energy_budget_q8; // Synaptic ATP energy budget E_ij in Q8.8 (scale 256, default 512)
     uint8_t ticks_until_delivery;
-    uint8_t flags; // Bits 0-3: branch_id, Bit 4: is_inhibitory, Bit 5: is_myelinated, Bit 6: is_photoreceptor
+    uint8_t flags; // Bits 0-3: branch_id, Bit 4: is_inhibitory, Bit 5: is_myelinated, Bit 6: is_photoreceptor, Bit 7: is_unsupervised
 } Synapse;
 
 #ifdef __cplusplus
@@ -462,6 +463,10 @@ void launch_tick_neurons(BaseNeuron* neurons, int count, Synapse* synapses, int 
 void launch_astrocyte_service(BaseNeuron* neurons, int count, Synapse* synapses, int syn_count, Environment env);
 void launch_microglia_service(BaseNeuron* neurons, int count, Synapse* synapses, int syn_count, uint32_t current_tick);
 void init_neuron(BaseNeuron* neuron, uint32_t id, NeuronType type, uint32_t seed);
+#ifndef USE_CUDA
+void tick_synapses_cpu_batch_indexed(Synapse* synapses, int count, BaseNeuron* neurons, const uint8_t* neuron_activity_flags, Environment env, uint32_t current_tick);
+void tick_synapses_cpu_subset(Synapse* synapses, const uint32_t* active_ids, int active_count, BaseNeuron* neurons, Environment env, uint32_t current_tick);
+#endif
 
 } // extern "C"
 

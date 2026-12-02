@@ -218,6 +218,7 @@ pub const VOLTAGE_60_PACKED: u16 = 16000;  // (60.0 + 100.0) * 100.0
 // --- Data Packing & Geometry ---
 pub const MAX_COORD: f32 = 100.0; // Spatial boundary size (100x100x100)
 pub const COORD_SCALE: f32 = 655.35; // 65535.0 / 100.0 (maps 0.0..100.0 to 0..65535)
+pub const VOLTAGE_PACK_SCALE: f32 = 100.0; // Fixed-point compartment mV packing scale (1 unit = 0.01 mV)
 pub const ZERO_VOLTAGE_PACKED: u16 = 10000; // (0.0 + 100.0) * 100.0
 pub const RESTING_VOLTAGE_PACKED: u16 = 3000; // (-70.0 + 100.0) * 100.0
 pub const NMDA_THRESHOLD_PACKED: u16 = 5000; // (-50.0 + 100.0) * 100.0
@@ -416,6 +417,8 @@ pub const ATP_HUNGER_MAX_OFFSET: f32 = 50.0;
 pub const ATP_HUNGER_MAX_RISE: f32 = ATP_HUNGER_MAX_OFFSET * ATP_HUNGER_BETA;
 /// Baseline spike threshold (mV) for cortical Pyramidal neurons
 pub const PYRAMIDAL_THRESHOLD: f32 = -52.0;
+/// Normalized spike threshold (mV) for feedforward PV Interneuron relays
+pub const INTERNEURON_THRESHOLD: f32 = -55.0;
 /// Number of proximal feedforward dendritic branches (indices 0..4)
 pub const PROXIMAL_BRANCH_COUNT: u8 = 4;
 /// Dedicated column ID isolating MNIST classifier output neurons from processing WTA
@@ -428,6 +431,8 @@ pub const SYNAPSE_FLAG_INHIBITORY: u8 = 0x10;
 pub const SYNAPSE_FLAG_MYELINATED: u8 = 0x20;
 /// Synapse::flags bit 6 marking a tonic photoreceptor synapse
 pub const SYNAPSE_FLAG_PHOTORECEPTOR: u8 = 0x40;
+/// Synapse::flags bit 7 marking an unsupervised STDP synapse (ignores dopamine gate)
+pub const SYNAPSE_FLAG_UNSUPERVISED: u8 = 0x80;
 /// Unallocated dendritic compartment slot type
 pub const BRANCH_TYPE_EMPTY: u8 = 0;
 /// Proximal or distal basal dendritic compartment type
@@ -760,3 +765,265 @@ pub const EVAL_CRIT_PULSE_MV: f32 = 120.0;
 pub const EVAL_CRIT_HOP_TICKS: u32 = 2;
 /// Minimal axonal delay (ticks) assigned to criticality probe neurons
 pub const EVAL_CRIT_AXONAL_DELAY: u8 = 1;
+
+// --- Phase 3: Online MNIST Retina, Stage 3A/3B & Gate 3 Constants ---
+/// Standard MNIST image width and height (28x28 pixels)
+pub const MNIST_IMG_DIM: usize = 28;
+/// Total pixel count per MNIST digit image (28 * 28)
+pub const MNIST_IMG_PIXELS: usize = MNIST_IMG_DIM * MNIST_IMG_DIM;
+/// Number of digit classes in MNIST (0..=9)
+pub const MNIST_NUM_CLASSES: usize = 10;
+/// Spatial radius of 2D Difference-of-Gaussians kernel (3 -> 7x7 filter)
+pub const DOG_KERNEL_RADIUS: isize = 3;
+/// Inner excitatory Gaussian sigma for DoG center-surround filter
+pub const DOG_SIGMA_INNER: f32 = 1.0;
+/// Outer inhibitory Gaussian sigma for DoG center-surround filter
+pub const DOG_SIGMA_OUTER: f32 = 2.0;
+/// Minimum normalized ON/OFF DoG response required to emit a retinal latency spike
+pub const DOG_CONTRAST_THRESHOLD: f32 = 0.03;
+/// Upper DoG contrast normalization divisor mapping salient edges smoothly into 1..T_stim
+pub const DOG_RESPONSE_NORM: f32 = 0.45;
+/// Latency wave stimulus window duration per MNIST image (ms / ticks)
+pub const MNIST_STIM_TICKS: u32 = 8;
+/// End of Stage 3A 2-layer propagation readout window (8 stim + 6 hop ticks)
+pub const MNIST_3A_READOUT_TICKS: u32 = 14;
+/// Stage 3A readout & feedback tick immediately following the propagation window
+pub const MNIST_3A_FEEDBACK_TICK: u32 = 15;
+/// End of Stage 3B 3-layer propagation readout window covering S1->P1->S2->L3 (8 stim + 10 hops)
+pub const MNIST_READOUT_TICKS: u32 = 18;
+/// Stage 3B readout & feedback tick immediately following the propagation window
+pub const MNIST_FEEDBACK_TICK: u32 = 19;
+/// Silent inter-stimulus relaxation duration per MNIST image (ms / ticks, > 20 ms STDP window)
+pub const MNIST_RELAX_TICKS: u32 = 21;
+/// Total continuous stream duration per Stage 3B MNIST image (readout + feedback + relax)
+pub const MNIST_TRIAL_TICKS: u32 = MNIST_FEEDBACK_TICK + MNIST_RELAX_TICKS;
+/// Number of unseen t10k test samples evaluated in short (<5k image) diagnostic runs
+pub const MNIST_DIAG_TEST_SAMPLES: usize = 1_000;
+/// Stream length threshold switching from diagnostic t10k subset to full 10,000-sample t10k evaluation
+pub const MNIST_FULL_EVAL_MIN_IMAGES: usize = 5_000;
+/// Direct sensory depolarizing pulse (mV) injected into a Bipolar cell on its exact latency tick
+pub const RETINA_SPIKE_DRIVE_MV: f32 = 80.0;
+/// Layer ID assigned to Phase 3 retinal Bipolar neurons (isolated from L4 SDR tuning)
+pub const MNIST_RETINA_LAYER_ID: u8 = 0;
+/// Axonal delay (ticks) assigned to feedforward retinal/relay neurons
+pub const MNIST_FEEDFORWARD_DELAY: u8 = 1;
+/// Mature Q8.8 synaptic energy budget (> DEFAULT_ENERGY_BUDGET_Q8) enabling deterministic latency relay
+pub const MNIST_MATURE_ENERGY_BUDGET_Q8: u16 = 513;
+/// High Q8.8 metaplastic stiffness protecting pooling relays & consolidated V1/V2 filters from drift
+pub const MNIST_RELAY_ENERGY_BUDGET_Q8: u16 = 65_000;
+/// Pooled spatial dimension (14x14) used by Stage 3A 2-layer retina
+pub const MNIST_3A_RETINA_DIM: usize = 14;
+/// Stage 3A ON+OFF retinal ganglion cell count (14 * 14 * 2 = 392)
+pub const MNIST_3A_RETINA_CELLS: usize = MNIST_3A_RETINA_DIM * MNIST_3A_RETINA_DIM * 2;
+/// Stage 3A retinotopic L1 spatial column grid width/height ((14 - 6) / 2 + 1 = 5)
+pub const MNIST_3A_L1_GRID: usize = 5;
+/// Stage 3A retinotopic L1 receptive field patch width/height over 14x14 DoG maps
+pub const MNIST_3A_L1_KERNEL: usize = 6;
+/// Stage 3A retinotopic L1 spatial stride across 14x14 retina
+pub const MNIST_3A_L1_STRIDE: usize = 2;
+/// Stage 3A L1 local feature maps per retinotopic patch column
+pub const MNIST_3A_L1_MAPS: usize = 24;
+/// Stage 3A L1 warmup per-column k-WTA cap enforcing sharp local prototype competition
+pub const MNIST_3A_L1_WARMUP_KWTA_K: usize = 1;
+/// Stage 3A unsupervised L1 excitatory feature neuron count (5 * 5 * 24 = 600)
+pub const MNIST_3A_L1_COUNT: usize = MNIST_3A_L1_GRID * MNIST_3A_L1_GRID * MNIST_3A_L1_MAPS;
+/// Stage 3A local inhibitory Interneuron count (1 per 5x5 patch column = 25)
+pub const MNIST_3A_INH_COUNT: usize = MNIST_3A_L1_GRID * MNIST_3A_L1_GRID;
+/// Stage 3A post-warmup L1 per-column lateral inhibition k-WTA cap per wave
+pub const MNIST_3A_L1_KWTA_K: usize = 3;
+/// Stage 3A output decision neuron count per digit class (opponent Out_c^+, Out_c^- pair)
+pub const MNIST_3A_OUT_PER_CLASS: usize = 2;
+/// Stage 3A unsupervised L1 warmup images before critical-period consolidation
+pub const MNIST_3A_L1_WARMUP_IMAGES: usize = 1_000;
+/// Stage 3A initial Retina -> L1 weight lower bound (sub-NMDA proportional integration)
+pub const MNIST_3A_W_RET_MIN: f32 = 0.06;
+/// Stage 3A initial Retina -> L1 weight upper bound
+pub const MNIST_3A_W_RET_MAX: f32 = 0.14;
+/// Stage 3A initial L1 -> Output excitatory e-prop+ weight lower bound
+pub const MNIST_3A_W_OUT_MIN: f32 = 0.028;
+/// Stage 3A initial L1 -> Output excitatory e-prop+ weight upper bound
+pub const MNIST_3A_W_OUT_MAX: f32 = 0.032;
+/// Stage 3A feedforward weight between L1 E cells and local Interneurons
+pub const MNIST_3A_W_EI: f32 = 0.45;
+/// Stage 3A feedback inhibitory weight between Interneurons and L1 E cells
+pub const MNIST_3A_W_IE: f32 = 0.35;
+/// Stage 3B full-resolution ON+OFF DoG retinal ganglion cell count (28 * 28 * 2 = 1568)
+pub const MNIST_3B_RETINA_CELLS: usize = MNIST_IMG_PIXELS * 2;
+/// Stage 3B V1 (S1) receptive field patch width/height over 28x28 DoG maps
+pub const MNIST_3B_S1_KERNEL: usize = 5;
+/// Stage 3B V1 (S1) spatial stride across 28x28 retina -> 12x12 column grid
+pub const MNIST_3B_S1_STRIDE: usize = 2;
+/// Stage 3B V1 (S1) column grid width/height ((28 - 5) / 2 + 1 = 12)
+pub const MNIST_3B_S1_GRID: usize = 12;
+/// Stage 3B V1 (S1) shared orientation/stroke feature maps per column
+pub const MNIST_3B_S1_MAPS: usize = 16;
+/// Stage 3B P1 max-latency pooling stride (12 / 2 = 6 -> 6x6x16 = 576 relays)
+pub const MNIST_3B_P1_GRID: usize = 6;
+/// Stage 3B V2 (S2) receptive field width/height over 6x6 P1 grid -> 5x5 grid
+pub const MNIST_3B_S2_KERNEL: usize = 2;
+/// Stage 3B V2 (S2) spatial grid width/height (6 - 2 + 1 = 5)
+pub const MNIST_3B_S2_GRID: usize = 5;
+/// Stage 3B V2 (S2) shared higher-order motif feature maps per column
+pub const MNIST_3B_S2_MAPS: usize = 64;
+/// Stage 3B P2 spatial pooling grid width/height (stride-1 2x2 pool over S2)
+pub const MNIST_3B_P2_GRID: usize = 3;
+/// Stage 3B L3 output decision neuron count per digit class (opponent Out_c^+, Out_c^- pair)
+pub const MNIST_3B_OUT_PER_CLASS: usize = 2;
+/// Stage 3B S1 initial weight lower bound (strictly sub-NMDA prevents map saturation ties)
+pub const MNIST_3B_S1_W_INIT_MIN: f32 = 0.06;
+/// Stage 3B S1 initial weight upper bound
+pub const MNIST_3B_S1_W_INIT_MAX: f32 = 0.14;
+/// Stage 3B S2 initial weight lower bound (strictly sub-NMDA over P1 patches)
+pub const MNIST_3B_S2_W_INIT_MIN: f32 = 0.06;
+/// Stage 3B S2 initial weight upper bound
+pub const MNIST_3B_S2_W_INIT_MAX: f32 = 0.11;
+/// Stage 3B Output (L3) initial excitatory e-prop+ weight lower bound
+pub const MNIST_3B_W_OUT_MIN: f32 = 0.028;
+/// Stage 3B Output (L3) initial excitatory e-prop+ weight upper bound
+pub const MNIST_3B_W_OUT_MAX: f32 = 0.032;
+/// Number of proximal branches used for L1/S2 -> Output e-prop+ (distributed across 4 proximal branches)
+pub const MNIST_OUT_BRANCH_COUNT: usize = 4;
+/// Stage 3B relay weight connecting pooling cells cleanly across stages
+pub const MNIST_3B_W_POOL_RELAY: f32 = 1.6;
+/// Soft upper weight bound for Stage 3A L1 unsupervised features
+pub const MNIST_3A_L1_W_MAX: f32 = 0.45;
+/// Soft upper weight bound for Stage 3B S1 unsupervised features
+pub const MNIST_3B_S1_W_MAX: f32 = 0.45;
+/// Soft upper weight bound for Stage 3B S2 unsupervised features
+pub const MNIST_3B_S2_W_MAX: f32 = 0.45;
+/// Soft upper weight cap on Stage 3A L1 -> Output e-prop+ synapses (sub-NMDA proportional range)
+pub const MNIST_3A_OUT_W_MAX: f32 = 0.18;
+/// Target L2 norm maintained per Stage 3A Output neuron via local Turrigiano synaptic scaling
+pub const MNIST_3A_OUT_L2_NORM: f32 = 1.55;
+/// Soft upper weight cap on Stage 3B S2 -> Output e-prop+ synapses (sub-NMDA proportional range)
+pub const MNIST_3B_OUT_W_MAX: f32 = 0.25;
+/// Target L2 norm maintained per Stage 3B Output neuron via local Turrigiano synaptic scaling
+pub const MNIST_3B_OUT_L2_NORM: f32 = 1.90;
+/// Constant homeostatic incoming weight budget (sum) per Stage 3A L1 feature neuron
+pub const MNIST_3A_L1_WEIGHT_BUDGET: f32 = 7.2;
+/// Constant homeostatic incoming weight budget (sum) per Stage 3B S1 feature neuron
+pub const MNIST_3B_S1_WEIGHT_BUDGET: f32 = 5.0;
+/// Constant homeostatic incoming weight budget (sum) per Stage 3B S2 feature neuron
+pub const MNIST_3B_S2_WEIGHT_BUDGET: f32 = 5.0;
+/// Base STDP learning rate scaled cleanly with C++ STDP_LEARNING_RATE=3.3
+pub const MNIST_STDP_LR: f32 = 1.0;
+/// Pre-silent heterosynaptic LTD step on winning unsupervised feature neurons (Mozafari competition)
+pub const MNIST_UNSUP_SILENT_LTD_LR: f32 = 0.05;
+/// Mild heterosynaptic LTD on non-causal output synapses on hit trials
+pub const MNIST_RSTDP_SILENT_REWARD_LR: f32 = 0.004;
+/// Mild anti-Hebbian homeostatic recovery on non-causal output synapses on miss trials
+pub const MNIST_RSTDP_SILENT_PUNISH_LR: f32 = 0.002;
+/// Cold-start floor on punishment scaling factor phi_p calibrated for Mozafari drift equilibrium
+pub const MNIST_MIN_PHI_P: f32 = 0.10;
+/// Unsupervised S1 warmup image count before opening S2 plasticity in Stage 3B
+pub const MNIST_L1_WARMUP_IMAGES: usize = 500;
+/// Unsupervised S2 warmup end image index before locking S1/S2 and opening L3 e-prop+
+pub const MNIST_L2_WARMUP_END_IMAGES: usize = 2_000;
+/// Mozafari reward dopamine pulse magnitude applied on hit trials
+pub const MNIST_REWARD_DA_GAIN: f32 = 5.0;
+/// Mozafari punishment dopamine pulse magnitude applied on miss trials (eff_miss = 5.0 == eff_hit)
+pub const MNIST_PUNISH_DA_GAIN: f32 = 2.5;
+/// TD(0) binary reward delivered to RewardCritic on hit trials
+pub const MNIST_CRITIC_HIT_REWARD: f32 = 1.0;
+/// TD(0) binary reward delivered to RewardCritic on miss trials
+pub const MNIST_CRITIC_MISS_REWARD: f32 = 0.0;
+/// Sliding outcome window size used by MNIST RewardCritic
+pub const MNIST_CRITIC_WINDOW: usize = 100;
+/// Homeostatic adaptive threshold increment added to winning feature cells after spiking (mV)
+pub const MNIST_THETA_PLUS_MV: f32 = 2.5;
+/// Homeostatic adaptive threshold relief lowering quiet feature cell thresholds per silent wave (mV)
+pub const MNIST_THETA_RELIEF_MV: f32 = 0.06;
+/// Per-image decay factor relaxing feature neuron homeostatic threshold_offset toward 0
+pub const MNIST_THETA_DECAY: f32 = 0.994;
+/// Shared feature-map threshold increment on winning Stage 3B map (mV)
+pub const MNIST_3B_MAP_THETA_PLUS_MV: f32 = 0.25;
+/// Shared feature-map threshold relief per quiet trial (mV)
+pub const MNIST_3B_MAP_THETA_RELIEF_MV: f32 = 0.08;
+/// Maximum allowed positive/negative intrinsic threshold_offset clamp (mV)
+pub const MNIST_THETA_CLAMP_MV: f32 = 40.0;
+/// Priority weight separating earliest wave spike ticks before branch-drive tie-breaking in map winner selection
+pub const MNIST_MAP_WINNER_TICK_WEIGHT: f32 = 1000.0;
+/// Packed NMDA threshold keeping linear proximal feature/readout branches sub-NMDA under bursts
+pub const MNIST_LINEAR_BRANCH_NMDA_PACKED: u16 = u16::MAX;
+/// e-prop+ broadcast learning rate for Stage 3A L1 -> Output readout
+pub const MNIST_EPROP_3A_LR: f32 = 0.006;
+/// e-prop+ broadcast learning rate for Stage 3B S2 -> Output readout
+pub const MNIST_EPROP_3B_LR: f32 = 0.006;
+/// Gentle homeostatic weight decay pulling L3 readout synapses toward initial midpoint w_mid
+pub const MNIST_EPROP_WEIGHT_DECAY: f32 = 0.0002;
+/// Softmax temperature scaling per-class opponent wave score differences
+pub const MNIST_EPROP_SOFTMAX_TEMP: f32 = 8.0;
+/// Base monotonic wave score added per genuine somatic spike
+pub const MNIST_EPROP_SPIKE_SCORE_BASE: f32 = 8.0;
+/// Earliness wave score bonus per tick ahead of readout end
+pub const MNIST_EPROP_SPIKE_PHASE_BONUS: f32 = 0.8;
+/// Scale integrating proximal dendritic depolarization per tick without refractory sign inversion
+pub const MNIST_EPROP_BRANCH_INTEGRAL_SCALE: f32 = 0.04;
+/// Upper clamp on Malkin energy budget preventing premature L3 rigidity before 60k images
+pub const MNIST_EPROP_MAX_META_BUDGET: f32 = 12.0;
+/// Minimum lateral inhibition hyperpolarization voltage applied to suppressed wave competitors (mV)
+pub const MNIST_WTA_SUPPRESS_MV: f32 = -85.0;
+/// Refractory cooldown ticks applied to laterally inhibited feature competitors within a wave
+pub const MNIST_WTA_REFRACTORY_TICKS: f32 = 8.0;
+/// Warmup k-WTA cap per S2 column enforcing sharp motif specialization before L3 training
+pub const MNIST_3B_S2_WARMUP_KWTA_K: usize = 1;
+/// Post-warmup k winners allowed per S2 column in Stage 3B for richer L3 readout codes
+pub const MNIST_3B_S2_KWTA_K: usize = 6;
+/// Spatial Z coordinate of Phase 3 retinal Bipolar plane in 3D visualizer
+pub const MNIST_Z_RETINA: u16 = 6_000;
+/// Spatial Z coordinate of Phase 3 V1/L1 cortical feature columns
+pub const MNIST_Z_L1: u16 = 22_000;
+/// Spatial Z coordinate of Phase 3 P1/Interneuron layer
+pub const MNIST_Z_P1: u16 = 32_000;
+/// Spatial Z coordinate of Phase 3 V2/L2 cortical columns
+pub const MNIST_Z_L2: u16 = 42_000;
+/// Spatial Z coordinate of Phase 3 P2 layer
+pub const MNIST_Z_P2: u16 = 50_000;
+/// Spatial Z coordinate of Phase 3 L3 output decision layer
+pub const MNIST_Z_OUTPUT: u16 = 60_000;
+/// Golden-angle spiral increment (radians) distributing maps cleanly into 3D cortical cylinders
+pub const MNIST_VIS_GOLDEN_ANGLE_RAD: f32 = 2.3999632;
+/// 3D cylinder radius for Stage 3A L1 5x5 retinotopic columns
+pub const MNIST_VIS_3A_COL_RADIUS: f32 = 2_400.0;
+/// 3D cylinder depth span for Stage 3A L1 columns
+pub const MNIST_VIS_3A_COL_Z_SPAN: f32 = 16_000.0;
+/// 3D cylinder radius for Stage 3B S1 12x12 retinotopic columns
+pub const MNIST_VIS_3B_S1_COL_RADIUS: f32 = 1_100.0;
+/// 3D cylinder depth span for Stage 3B S1 columns
+pub const MNIST_VIS_3B_S1_Z_SPAN: f32 = 7_500.0;
+/// 3D cylinder radius for Stage 3B P1 6x6 pooling columns
+pub const MNIST_VIS_3B_P1_COL_RADIUS: f32 = 1_600.0;
+/// 3D cylinder depth span for Stage 3B P1 columns
+pub const MNIST_VIS_3B_P1_Z_SPAN: f32 = 5_500.0;
+/// 3D cylinder radius for Stage 3B S2 5x5 retinotopic columns
+pub const MNIST_VIS_3B_S2_COL_RADIUS: f32 = 2_600.0;
+/// 3D cylinder depth span for Stage 3B S2 columns
+pub const MNIST_VIS_3B_S2_Z_SPAN: f32 = 12_000.0;
+/// Spatial Y coordinate for excitatory Out_c^+ output neurons in visualizer
+pub const MNIST_VIS_OUT_Y_POS: u16 = 30_000;
+/// Spatial Y coordinate for opponent Out_c^- output neurons in visualizer
+pub const MNIST_VIS_OUT_Y_NEG: u16 = 35_500;
+/// Baseline mV offset mapping opponent wave score differences into UI classifier bars (> -50 mV winner gate)
+pub const MNIST_VIS_PRED_BASE_MV: f32 = -45.0;
+/// Gain scaling opponent wave score differences into UI classifier voltage range
+pub const MNIST_VIS_PRED_GAIN: f32 = 1.5;
+/// Fraction of 60k MNIST training stream evaluated for the 20%-data few-shot checkpoint
+pub const MNIST_FEWSHOT_SPLIT_IMAGES: usize = 12_000;
+/// Target unseen t10k accuracy (%) required for Stage 3A diagnostic gate (>= 80.0%)
+pub const EVAL_AXIS3_STAGE3A_TARGET_ACC: f32 = 80.0;
+/// Target unseen t10k accuracy (%) required for Stage 3B Gate 3 Tier 1A (>= 90.0%)
+pub const EVAL_AXIS3_STAGE3B_TARGET_ACC: f32 = 90.0;
+/// Minimum required 20%-data retention ratio vs full-stream peak accuracy (85%)
+pub const EVAL_AXIS3_FEWSHOT_RATIO: f32 = 0.85;
+/// Deterministic RNG seed for Phase 3 network construction & stream ordering
+pub const MNIST_PIPELINE_SEED: u64 = 1337;
+/// Interval in ticks between periodic astrocyte window resets and cleft cleanups
+pub const MNIST_ASTROCYTE_INTERVAL_TICKS: u32 = 100;
+/// Parallel Rayon chunk size for CPU neuron prepare/spike batches
+pub const NEURON_PAR_CHUNK_SIZE: usize = 8192;
+/// Parallel Rayon chunk size for CPU synapse update batches
+pub const SYNAPSE_PAR_CHUNK_SIZE: usize = 65_536;
+/// Window spike count above which homeostatic synaptic penalty applies (matches base_neuron.h)
+pub const SYNAPSE_SCALING_HIGH: u8 = 25;
+/// Window spike count below which homeostatic synaptic recovery applies (matches base_neuron.h)
+pub const SYNAPSE_SCALING_LOW: u8 = 1;

@@ -63,6 +63,7 @@
                 <label><input type="checkbox" checked onchange="toggleLayer(4)"> L4 - Input</label>
                 <label><input type="checkbox" checked onchange="toggleLayer(2)"> L2/3 - Feature</label>
                 <label><input type="checkbox" checked onchange="toggleLayer(1)"> L1 - Comm</label>
+                <label><input type="checkbox" checked onchange="toggleLayer(0)"> L0 - Retina</label>
             </div>
         </div>
 
@@ -90,7 +91,7 @@
 
     <!-- Virtual Retina Monitor -->
     <div id="retina-container" style="position: absolute; bottom: 20px; left: 300px; width: 128px; height: 128px; background: rgba(0,0,0,0.8); border: 1px solid #00ffcc; border-radius: 4px; box-shadow: 0 0 10px rgba(0,255,204,0.2);">
-        <canvas id="retina-canvas" width="32" height="32" style="width: 100%; height: 100%; image-rendering: pixelated;"></canvas>
+        <canvas id="retina-canvas" width="28" height="28" style="width: 100%; height: 100%; image-rendering: pixelated;"></canvas>
         <div style="position: absolute; top: -20px; left: 0; color: #00ffcc; font-size: 10px; font-family: monospace; letter-spacing: 1px; text-shadow: 0 0 5px #00ffcc;">VIRTUAL RETINA</div>
     </div>
     
@@ -119,6 +120,6 @@
         COLOR MODE: <span id="current-color-mode" style="color: white;">TYPE</span>
     </div>
 
-    <script type="module" src="js/main.js?v=1"></script>
+    <script type="module" src="js/main.js?v=2"></script>
 </body>
 </html>
