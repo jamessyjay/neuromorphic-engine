@@ -79,6 +79,7 @@ extern "C" {
 #define DEATH_CALCIUM_HIGH 2
 #define DEATH_GLUCOSE_STARVATION 3
 #define STATE_METABOLIC_SHUTDOWN 4
+#define DEATH_LESION 5 // Permanent cortical lesion (immune to Phoenix metabolic recovery)
 #define RESURRECTION_TICK_DELAY 1000
 #define NETWORK_GRACE_PERIOD_TICKS 5000
 
@@ -93,6 +94,7 @@ extern "C" {
 #define PREDICTIVE_STATE_TICKS 20 // Duration of distal predictive state (ms)
 #define PREDICTIVE_THRESHOLD_MARGIN 1.0f // Safety margin below dynamic_threshold for boost
 #define PROXIMAL_BRANCH_MAX_ID 3 // Branches 0..3 are proximal feedforward inputs
+#define DISTAL_BRANCH_MAX_ID 11 // Branches 4..11 are distal basal; 12..15 are apical trunk/tuft
 #define BRANCH_TYPE_EMPTY 0 // Unallocated dendritic compartment slot
 #define BRANCH_TYPE_BASAL 1 // Proximal or distal basal compartment
 #define BRANCH_TYPE_TRUNK 2 // Primary apical trunk compartment
@@ -123,6 +125,13 @@ extern "C" {
 #define SFA_DECAY 0.9950125f // exp(-1/200) per-tick decay for 200 ms spike-frequency adaptation time constant
 #define SFA_SPIKE_JUMP 1.0f // Adaptation current increment (adaptation_w) added on each somatic spike
 #define SFA_VOLTAGE_COUPLING 0.1f // Dimensionless somatic step coupling applying -adaptation_w
+#define NREM_SLEEP_WAKEFULNESS_THRESHOLD 0.0f // wakefulness_multiplier < 0 signals biophysical NREM sleep
+#define NREM_SLEEP_WAKEFULNESS -1.0f // Environment::wakefulness_multiplier sentinel activating NREM sleep
+#define NREM_ATP_RECOVERY_MULT 1.5f // Enhanced mitochondrial ATP replenishment rate during NREM sleep
+#define NREM_SFA_DECAY 0.9975f // exp(-1/400) slow-oscillation SFA decay during NREM sleep (Tonielli 2026)
+#define NREM_SFA_SPIKE_JUMP 12.0f // Elevated SFA jump inducing delta up/down states during NREM sleep
+#define NREM_INH_GAIN_SCALE 0.25f // Reduced local GABA inhibition gain during NREM slow-oscillation up-states
+#define NREM_SLEEP_LTD_MULT 4.0f // Depression-biased acausal STDP multiplier during NREM sleep replay
 #define EMA_RATE_DECAY 0.998002f // exp(-1/500) per-tick decay for 500 ms EMA firing rate (tau = 500 ms)
 #define SECONDS_TO_MS_F 1000.0f // Milliseconds per second converting per-tick spike indicator to Hz
 // MMN v1.1: Hunger sensitivity. Controls how much the activation threshold increases when ATP is low.

@@ -203,8 +203,8 @@ static inline __device__ void update_metabolism(BaseNeuron* n, Environment env, 
 
     if (!n->is_alive) {
         n->dead_ticks += 1;
-        if (n->dead_ticks >= RESURRECTION_TICK_DELAY) {
-            // Phoenix Resurrection
+        if (n->death_reason != DEATH_LESION && n->dead_ticks >= RESURRECTION_TICK_DELAY) {
+            // Phoenix Resurrection (metabolic deaths only; structural lesions remain permanent)
             n->is_alive = 1;
             n->calcium_level = 0.0f;
             n->energy_ATP = n->max_atp; // Phoenix Energy Boost (v0.4.7) - Guaranteed full charge
@@ -217,19 +217,24 @@ static inline __device__ void update_metabolism(BaseNeuron* n, Environment env, 
         return;
     }
 
+    bool is_nrem_sleep = (env.wakefulness_multiplier < NREM_SLEEP_WAKEFULNESS_THRESHOLD);
+
     // Advance 8-bit circular oscillator by phase_freq (minimum 1) for phase-resonance gating
     uint8_t phase_stride = (n->phase_freq > 0) ? n->phase_freq : DEFAULT_PHASE_FREQ;
     n->internal_phase = (uint8_t)(((uint32_t)n->internal_phase + (uint32_t)phase_stride) % PHASE_CYCLE_PERIOD);
 
-    // Continuous decay of spike-frequency adaptation (200 ms) and EMA firing rate (500 ms, Hz)
-    n->adaptation_w *= SFA_DECAY;
+    // Continuous decay of spike-frequency adaptation (200 ms wake / 400 ms NREM) and EMA firing rate (500 ms, Hz)
+    n->adaptation_w *= is_nrem_sleep ? NREM_SFA_DECAY : SFA_DECAY;
     n->ema_firing_rate *= EMA_RATE_DECAY;
 
     // Phase 40: Recovery (Asymptotic to max_atp)
     float atp_gap = n->max_atp - n->energy_ATP;
     if (atp_gap > 0.0f) {
-        // Recovery slows down as it reaches max_atp, and is dependent on oxygen
-        n->energy_ATP += (ATP_RECOVERY_RATE * env.wakefulness_multiplier * env.global_oxygen_level) * (atp_gap / (n->max_atp * ATP_RECOVERY_HALF_SCALE));
+        // NREM sleep replenishes ATP robustly while wakefulness == 0.0 preserves starvation tests
+        float recovery_wake = is_nrem_sleep
+            ? (fabsf(env.wakefulness_multiplier) * NREM_ATP_RECOVERY_MULT)
+            : env.wakefulness_multiplier;
+        n->energy_ATP += (ATP_RECOVERY_RATE * recovery_wake * env.global_oxygen_level) * (atp_gap / (n->max_atp * ATP_RECOVERY_HALF_SCALE));
     }
     
     if (n->energy_ATP > n->max_atp) {
@@ -290,7 +295,7 @@ static inline __device__ void update_calcium(BaseNeuron* n, uint32_t current_tic
     if (n->calcium_level >= FATAL_CALCIUM_LEVEL) die_gracefully(n, DEATH_CALCIUM_HIGH, current_tick);
 }
 
-static inline __device__ void evaluate_branches(BaseNeuron* n) {
+static inline __device__ void evaluate_branches(BaseNeuron* n, bool is_nrem_sleep) {
     #pragma unroll
     for (int i = 0; i < NUM_BRANCHES; i++) {
         if (!(n->active_branches_mask & (1 << i))) continue;
@@ -314,6 +319,12 @@ static inline __device__ void evaluate_branches(BaseNeuron* n) {
         // Branch Signal Decay (Phase 33/34)
         // Decay towards resting voltage (-70mV approx), not 0.
         v = NEURON_RESTING_VOLTAGE + (v - NEURON_RESTING_VOLTAGE) * BRANCH_LEAK_COEFF;
+
+        // NREM Sleep Apical Isolation (Tonielli et al. 2026): gate apical branches (12..15) off from soma
+        if (is_nrem_sleep && i > DISTAL_BRANCH_MAX_ID) {
+            b->voltage = pack_voltage(v);
+            continue;
+        }
         
         // Passive Leak Gap (Small percentage leak every tick)
         // Only leak the DEPOLARIZATION above resting potential
@@ -457,9 +468,10 @@ static inline __device__ void process_spike(BaseNeuron* n, Environment env, uint
             n->spike_trace = 1.0f; // Phase 45: Reset trace on spike
             
             // Metabolic Cost & Phase 2 SFA / Hz EMA Rate
+            bool is_nrem_sleep = (env.wakefulness_multiplier < NREM_SLEEP_WAKEFULNESS_THRESHOLD);
             n->energy_ATP -= ATP_SPIKE_COST;
             n->calcium_level += CALCIUM_SPIKE_GAIN;
-            n->adaptation_w += SFA_SPIKE_JUMP; // Accumulate hyperpolarizing adaptation current
+            n->adaptation_w += is_nrem_sleep ? NREM_SFA_SPIKE_JUMP : SFA_SPIKE_JUMP; // Accumulate hyperpolarizing adaptation current
             n->ema_firing_rate += (1.0f - EMA_RATE_DECAY) * SECONDS_TO_MS_F; // Spike impulse in Hz units
             
             // Track spike count for Window (saturating u8)
@@ -495,7 +507,7 @@ static inline __device__ void process_spike(BaseNeuron* n, Environment env, uint
     }
 }
 
-static inline __device__ void process_synapse(Synapse* s, BaseNeuron* source, BaseNeuron* target, float stdp_lr, float dopamine, uint32_t current_tick) {
+static inline __device__ void process_synapse(Synapse* s, BaseNeuron* source, BaseNeuron* target, float stdp_lr, float dopamine, uint32_t current_tick, bool is_nrem_sleep) {
     // Tombstone guard MUST precede alive check so pruned synapses are never resurrected
     if (s->weight < 0.0f) return;
 
@@ -608,6 +620,9 @@ static inline __device__ void process_synapse(Synapse* s, BaseNeuron* source, Ba
                 float actual_delta_v = 0.0f;
 
                 if (is_inhibitory) {
+                    if (is_nrem_sleep) {
+                        voltage_impact *= NREM_INH_GAIN_SCALE;
+                    }
                     actual_delta_v = atomic_add_packed_voltage(&target->branches[branch_id].voltage, -voltage_impact);
                     if (voltage_impact > 0.0f) {
                         // Branch-local GABA trace (0..255) suppresses excitatory STDP on this compartment
@@ -695,9 +710,10 @@ static inline __device__ void process_synapse(Synapse* s, BaseNeuron* source, Ba
                     e_ij += source->spike_trace * branch_gate * head_room;
                 }
                 if (delivered_this_tick && src_last_spike > 0 && target->last_spike_tick > 0 && target->last_spike_tick < src_last_spike && (src_last_spike - target->last_spike_tick) <= LTP_TIME_WINDOW) {
-                    // Acausal LTD eligibility (fires strictly once on axonal delivery tick within biophysical LTD window)
+                    // Acausal LTD eligibility (depression-biased during NREM slow-oscillation replay)
                     float ltd_damp = (s->weight < STDP_LTD_DAMP_THRESHOLD) ? 1.0f : STDP_LTD_HIGH_WEIGHT_DAMP;
-                    e_ij -= STDP_LTD_TO_LTP_RATIO * target->spike_trace * branch_gate * ltd_damp * (1.0f + weight_factor);
+                    float sleep_ltd_mult = is_nrem_sleep ? NREM_SLEEP_LTD_MULT : 1.0f;
+                    e_ij -= STDP_LTD_TO_LTP_RATIO * sleep_ltd_mult * target->spike_trace * branch_gate * ltd_damp * (1.0f + weight_factor);
                 }
             }
             e_ij = fmaxf(ELIGIBILITY_Q12_MIN_F, fminf(ELIGIBILITY_Q12_MAX_F, e_ij));
@@ -799,7 +815,7 @@ __global__ void tick_neurons_prep_and_vote_kernel(BaseNeuron* neurons, int count
         n->spike_trace = 0.0f;
         n->predictive_ticks = 0;
         n->dead_ticks += 1;
-        if (n->dead_ticks >= RESURRECTION_TICK_DELAY) {
+        if (n->death_reason != DEATH_LESION && n->dead_ticks >= RESURRECTION_TICK_DELAY) {
             n->is_alive = 1;
             n->calcium_level = 0.0f;
             n->energy_ATP = n->max_atp;
@@ -817,7 +833,7 @@ __global__ void tick_neurons_prep_and_vote_kernel(BaseNeuron* neurons, int count
 
     update_metabolism(n, env, current_tick);
     update_calcium(n, current_tick);
-    evaluate_branches(n);
+    evaluate_branches(n, env.wakefulness_multiplier < NREM_SLEEP_WAKEFULNESS_THRESHOLD);
     
     // Thermal Noise
     n->current_voltage += get_thermal_noise(n->id, current_tick, env.thermal_noise_scale);
@@ -964,7 +980,15 @@ __global__ void tick_synapses_kernel(Synapse* synapses, int syn_count, BaseNeuro
         return;
     }
 
-    process_synapse(s, &neurons[s->source_id], &neurons[s->target_id], local_learning_rate, local_dopamine, current_tick);
+    process_synapse(
+        s,
+        &neurons[s->source_id],
+        &neurons[s->target_id],
+        local_learning_rate,
+        local_dopamine,
+        current_tick,
+        env.wakefulness_multiplier < NREM_SLEEP_WAKEFULNESS_THRESHOLD
+    );
 }
 
 // --- MACRO BIOLOGY SERVICES ---
@@ -1119,7 +1143,7 @@ extern "C" {
             neuron->spike_trace = 0.0f;
             neuron->predictive_ticks = 0;
             neuron->dead_ticks += 1;
-            if (neuron->dead_ticks >= RESURRECTION_TICK_DELAY) {
+            if (neuron->death_reason != DEATH_LESION && neuron->dead_ticks >= RESURRECTION_TICK_DELAY) {
                 neuron->is_alive = 1;
                 neuron->calcium_level = 0.0f;
                 neuron->energy_ATP = neuron->max_atp; 
@@ -1136,7 +1160,7 @@ extern "C" {
         neuron->spike_trace *= STDP_TRACE_DECAY;
         update_metabolism(neuron, env, current_tick);
         update_calcium(neuron, current_tick);
-        evaluate_branches(neuron);
+        evaluate_branches(neuron, env.wakefulness_multiplier < NREM_SLEEP_WAKEFULNESS_THRESHOLD);
         
         neuron->current_voltage += get_thermal_noise(neuron->id, current_tick, env.thermal_noise_scale);
         if (neuron->spikes_in_last_window > 0 && current_tick % SPIKE_WINDOW_RESET_TICKS == 0) {
@@ -1151,12 +1175,13 @@ extern "C" {
     }
 
     void tick_neuron_prepare_cpu_batch(BaseNeuron* neurons, int count, Environment env, uint32_t current_tick) {
+        bool is_nrem_sleep = (env.wakefulness_multiplier < NREM_SLEEP_WAKEFULNESS_THRESHOLD);
         for (int i = 0; i < count; i++) {
             if (!neurons[i].is_alive) {
                 neurons[i].spike_trace = 0.0f;
                 neurons[i].predictive_ticks = 0;
                 neurons[i].dead_ticks += 1;
-                if (neurons[i].dead_ticks >= RESURRECTION_TICK_DELAY) {
+                if (neurons[i].death_reason != DEATH_LESION && neurons[i].dead_ticks >= RESURRECTION_TICK_DELAY) {
                     neurons[i].is_alive = 1;
                     neurons[i].calcium_level = 0.0f;
                     neurons[i].energy_ATP = neurons[i].max_atp; 
@@ -1173,7 +1198,7 @@ extern "C" {
             neurons[i].spike_trace *= STDP_TRACE_DECAY;
             update_metabolism(&neurons[i], env, current_tick);
             update_calcium(&neurons[i], current_tick);
-            evaluate_branches(&neurons[i]);
+            evaluate_branches(&neurons[i], is_nrem_sleep);
             
             neurons[i].current_voltage += get_thermal_noise(neurons[i].id, current_tick, env.thermal_noise_scale);
             
@@ -1192,14 +1217,23 @@ extern "C" {
     }
     void tick_synapse_cpu(Synapse* synapse, BaseNeuron* neurons, Environment env, uint32_t current_tick) {
         if (synapse->weight < 0.0f) return;
-        process_synapse(synapse, &neurons[synapse->source_id], &neurons[synapse->target_id], env.stdp_learning_rate, env.dopamine_multiplier, current_tick);
+        process_synapse(
+            synapse,
+            &neurons[synapse->source_id],
+            &neurons[synapse->target_id],
+            env.stdp_learning_rate,
+            env.dopamine_multiplier,
+            current_tick,
+            env.wakefulness_multiplier < NREM_SLEEP_WAKEFULNESS_THRESHOLD
+        );
     }
 
     void tick_synapses_cpu_batch(Synapse* synapses, int count, BaseNeuron* neurons, Environment env, uint32_t current_tick) {
+        bool is_nrem_sleep = (env.wakefulness_multiplier < NREM_SLEEP_WAKEFULNESS_THRESHOLD);
         for (int i = 0; i < count; i++) {
             Synapse* s = &synapses[i];
             if (s->weight < 0.0f) continue;
-            process_synapse(s, &neurons[s->source_id], &neurons[s->target_id], env.stdp_learning_rate, env.dopamine_multiplier, current_tick);
+            process_synapse(s, &neurons[s->source_id], &neurons[s->target_id], env.stdp_learning_rate, env.dopamine_multiplier, current_tick, is_nrem_sleep);
         }
     }
 
@@ -1211,6 +1245,7 @@ extern "C" {
         Environment env,
         uint32_t current_tick
     ) {
+        bool is_nrem_sleep = (env.wakefulness_multiplier < NREM_SLEEP_WAKEFULNESS_THRESHOLD);
         for (int i = 0; i < count; i++) {
             Synapse* s = &synapses[i];
             if (s->weight < 0.0f) continue;
@@ -1229,7 +1264,7 @@ extern "C" {
                 && s->weight >= MIN_SYNAPSE_WEIGHT && s->weight <= MAX_SYNAPSE_WEIGHT) {
                 continue;
             }
-            process_synapse(s, &neurons[s->source_id], &neurons[s->target_id], env.stdp_learning_rate, env.dopamine_multiplier, current_tick);
+            process_synapse(s, &neurons[s->source_id], &neurons[s->target_id], env.stdp_learning_rate, env.dopamine_multiplier, current_tick, is_nrem_sleep);
         }
     }
 
@@ -1241,10 +1276,11 @@ extern "C" {
         Environment env,
         uint32_t current_tick
     ) {
+        bool is_nrem_sleep = (env.wakefulness_multiplier < NREM_SLEEP_WAKEFULNESS_THRESHOLD);
         for (int i = 0; i < active_count; i++) {
             Synapse* s = &synapses[active_ids[i]];
             if (s->weight < 0.0f) continue;
-            process_synapse(s, &neurons[s->source_id], &neurons[s->target_id], env.stdp_learning_rate, env.dopamine_multiplier, current_tick);
+            process_synapse(s, &neurons[s->source_id], &neurons[s->target_id], env.stdp_learning_rate, env.dopamine_multiplier, current_tick, is_nrem_sleep);
         }
     }
 }

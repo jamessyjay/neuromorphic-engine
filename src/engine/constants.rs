@@ -799,7 +799,9 @@ pub const MNIST_RELAX_TICKS: u32 = 21;
 pub const MNIST_DIAG_TEST_SAMPLES: usize = 1_000;
 /// Stream length threshold switching from diagnostic t10k subset to full 10,000-sample t10k evaluation
 pub const MNIST_FULL_EVAL_MIN_IMAGES: usize = 5_000;
-/// Direct sensory depolarizing pulse (mV) injected into a Bipolar cell on its exact latency tick
+/// Minimum analog depolarizing pulse (mV) injected into low-contrast late Bipolar cells (lat = MNIST_STIM_TICKS)
+pub const RETINA_DRIVE_MIN_MV: f32 = 25.0;
+/// Direct sensory depolarizing pulse (mV) injected into high-contrast earliest Bipolar cells (lat = 1)
 pub const RETINA_SPIKE_DRIVE_MV: f32 = 80.0;
 /// Layer ID assigned to Phase 3 retinal Bipolar neurons (isolated from L4 SDR tuning)
 pub const MNIST_RETINA_LAYER_ID: u8 = 0;
@@ -939,8 +941,10 @@ pub const MNIST_EPROP_3A_LR: f32 = 0.006;
 pub const MNIST_EPROP_3B_LR: f32 = 0.006;
 /// Gentle homeostatic weight decay pulling L3 readout synapses toward initial midpoint w_mid
 pub const MNIST_EPROP_WEIGHT_DECAY: f32 = 0.0002;
-/// Softmax temperature scaling per-class opponent wave score differences
-pub const MNIST_EPROP_SOFTMAX_TEMP: f32 = 8.0;
+/// Temperature scaling per-class opponent wave score differences in local logistic readout
+pub const MNIST_EPROP_SIGMOID_TEMP: f32 = 8.0;
+/// Mild positive-class gradient balance in per-class logistic e-prop+ (1.0 preserves symmetric logit scale)
+pub const MNIST_EPROP_SIGMOID_POS_WEIGHT: f32 = 1.0;
 /// Base monotonic wave score added per genuine somatic spike
 pub const MNIST_EPROP_SPIKE_SCORE_BASE: f32 = 8.0;
 /// Earliness wave score bonus per tick ahead of readout end
@@ -948,7 +952,9 @@ pub const MNIST_EPROP_SPIKE_PHASE_BONUS: f32 = 0.8;
 /// Scale integrating proximal dendritic depolarization per tick without refractory sign inversion
 pub const MNIST_EPROP_BRANCH_INTEGRAL_SCALE: f32 = 0.04;
 /// Upper clamp on Malkin energy budget preventing premature L3 rigidity before 60k images
-pub const MNIST_EPROP_MAX_META_BUDGET: f32 = 12.0;
+pub const MNIST_EPROP_MAX_META_BUDGET: f32 = 3.0;
+/// Dimensionally scaled Malkin Eq. 29 energy reallocation gain for sub-NMDA L3 e-prop+ weights (prevents Q8.8 underflow)
+pub const MNIST_EPROP_MALKIN_GAIN: f32 = 2_500.0;
 /// Warmup k-WTA cap per S2 column enforcing sharp motif specialization before L3 training
 pub const MNIST_3B_S2_WARMUP_KWTA_K: usize = 1;
 /// Post-warmup k winners allowed per S2 column in Stage 3B for richer L3 readout codes
@@ -1005,3 +1011,141 @@ pub const SYNAPSE_PAR_CHUNK_SIZE: usize = 65_536;
 pub const SYNAPSE_SCALING_HIGH: u8 = 25;
 /// Window spike count below which homeostatic synaptic recovery applies (matches base_neuron.h)
 pub const SYNAPSE_SCALING_LOW: u8 = 1;
+
+// --- Phase 4: NREM Sleep, Continual Retention, Live Perturbations & Gate 4 Constants ---
+/// Permanent lesion death reason code (matches base_neuron.h DEATH_LESION)
+pub const DEATH_REASON_LESION: u8 = 5;
+/// First apical dendritic branch index (branches 12..=15 isolated during NREM sleep)
+pub const APICAL_BRANCH_MIN_ID: usize = 12;
+/// Environment::wakefulness_multiplier sentinel activating NREM slow-oscillation sleep
+pub const NREM_SLEEP_WAKEFULNESS: f32 = -1.0;
+/// Gentle depression-biased STDP learning rate active during NREM spontaneous replay
+pub const NREM_SLEEP_STDP_LR: f32 = 0.01;
+/// Spontaneous thermal noise scale driving cortical NREM up/down slow oscillations
+pub const NREM_SLEEP_NOISE_SCALE: f32 = 3.0;
+/// Neuromodulator baseline multiplier during NREM sleep (dopamine = 1.0)
+pub const NREM_SLEEP_DOPAMINE: f32 = 1.0;
+/// NREM sleep block duration (ticks) inside 10-20% sleep-wake duty cycle
+pub const NREM_SLEEP_BLOCK_TICKS: u32 = 160;
+/// Awake training images between periodic NREM sleep blocks (~4,000-1,0000 ticks -> ~12% duty)
+pub const NREM_SLEEP_PERIOD_IMAGES: usize = 250;
+/// Order-preserving Massey Eq. 4 power-law downscaling exponent per sleep tick
+pub const MASSEY_SLEEP_LAMBDA: f32 = 0.9997;
+/// Reference target weight w_tgt for Massey Eq. 4 order-preserving downscaling
+pub const MASSEY_TARGET_WEIGHT: f32 = 0.08;
+/// Minimum Q8.8 energy budget (2.5 * 256) exempting consolidated spines from Massey decay
+pub const NREM_PROTECTED_ENERGY_BUDGET_Q8: u16 = 640;
+/// Weight threshold below which low-budget readout synapses are pruned by microglia during sleep
+pub const NREM_PRUNE_WEIGHT_THRESH: f32 = 0.022;
+/// Weight threshold below which weak background shared S1/S2 feature weights are pruned during sleep
+pub const NREM_PRUNE_FEATURE_WEIGHT_THRESH: f32 = 0.018;
+/// Upper Q8.8 energy budget threshold (2.03 * 256) eligible for microglia pruning during sleep
+pub const NREM_PRUNE_ENERGY_BUDGET_Q8: u16 = 520;
+/// Minimum energy budget threshold (> 2.0) marking positively tagged spines for sleep consolidation
+pub const NREM_CONSOLIDATION_TAG_THRESH: f32 = 2.01;
+/// Minimum fraction of live incoming spines tagged above threshold identifying a trained class column for CREB consolidation
+pub const NREM_CONSOL_TAGGED_FRAC: f32 = 0.05;
+/// Protein-synthesis consolidation boost added to positively tagged spines during NREM sleep
+pub const NREM_CONSOLIDATION_ENERGY_BOOST: f32 = 14.0;
+/// Upper Q8.8 budget cap for sleep-consolidated memory spines (higher stiffness ceiling)
+pub const MNIST_EPROP_MAX_CONSOL_BUDGET: f32 = 32.0;
+/// Mature energy budget (in float Q8.8 units = 513/256) preserving CSR event_index eligibility
+pub const MNIST_MATURE_ENERGY_BUDGET: f32 = (MNIST_MATURE_ENERGY_BUDGET_Q8 as f32) / ENERGY_BUDGET_Q8_SCALE;
+/// Post-sleep homeostatic excitability tightening (mV) on S2 (0.0 preserves learned feature readout margins)
+pub const NREM_POST_SLEEP_THETA_BOOST_MV: f32 = 0.0;
+/// Upper cap on cumulative post-sleep homeostatic excitability tightening (mV) on S2
+pub const NREM_POST_SLEEP_THETA_CAP_MV: f32 = 0.0;
+/// Post-sleep excitability cap (mV) on S1 (0.0 preserves learned V1 feature selectivity)
+pub const NREM_POST_SLEEP_S1_THETA_MV: f32 = 0.0;
+/// Post-sleep threshold tightening (mV) on retinal Bipolar cells filtering late low-contrast halo noise
+pub const NREM_POST_SLEEP_RETINA_THETA_MV: f32 = 10.5;
+/// Post-sleep sparsified k-WTA cap per Stage 3B S2 column trimming noisy co-activations (6 -> 4)
+pub const MNIST_3B_S2_POST_SLEEP_KWTA_K: usize = 4;
+/// Threshold energy budget (above awake L3 cap) separating sleep-consolidated spines from waking spines
+pub const MALKIN_CONSOL_THRESHOLD: f32 = MNIST_EPROP_MAX_META_BUDGET;
+/// Quadratic/power stiffness gain shielding sleep-consolidated memories during Split-MNIST
+pub const MALKIN_CONSOL_STIFF_GAIN: f32 = 2.5;
+/// Steepness exponent on consolidated excess energy budget (E - E_consol)^p
+pub const MALKIN_CONSOL_STIFF_POWER: f32 = 2.0;
+/// Surprise mismatch floor (1 - p_target) triggering biological reconsolidation on reactivated classes
+pub const MALKIN_RECONSOL_SURPRISE_THRESH: f32 = 0.35;
+/// Fractional relaxation pulling reactivated high-error spines back toward E_0 per miss wave
+pub const MALKIN_RECONSOL_RELAX_RATE: f32 = 0.45;
+/// Minimum third-factor magnitude triggering L3 e-prop+ synaptic iteration
+pub const EPROP_THIRD_FACTOR_EPS: f32 = 1e-6;
+/// Pre-synaptic eligibility base floor & span coefficient in L3 wave timing window
+pub const EPROP_PRE_ELIG_BASE: f32 = 0.5;
+/// Rotation angle (degrees) for live mid-stream geometric perturbation (Axis 5)
+pub const PERTURB_ROTATE_45_DEG: f32 = 45.0;
+/// Degrees-to-radians conversion factor (pi / 180)
+pub const DEG_TO_RAD: f32 = std::f32::consts::PI / 180.0;
+/// Fraction of hidden cortical neurons permanently lesioned in Axis 5 lesion probe (10%)
+pub const PERTURB_LESION_FRACTION: f32 = 0.10;
+/// Deterministic RNG seed selecting lesioned hidden neurons in Axis 5 lesion probe
+pub const PERTURB_LESION_SEED: u64 = 4040;
+/// Maximum allowed recovery duration (ticks) in Axis 5 live perturbation benchmark
+pub const PERTURB_MAX_RECOVERY_TICKS: u32 = 100_000;
+/// Maximum MNIST image count fitting within PERTURB_MAX_RECOVERY_TICKS (100k / 40 ticks)
+pub const PERTURB_MAX_RECOVERY_IMAGES: usize = 2_500;
+/// Highest digit label belonging to Split-MNIST Task A (digits 0..=4)
+pub const EVAL_AXIS4_SPLIT_TASK_A_MAX_LABEL: u8 = 4;
+/// Unseen Split-MNIST Task A & B training stream cap balancing thorough acquisition and eval runtime
+pub const EVAL_AXIS4_TASK_IMAGES: usize = 12_000;
+/// Maximum permitted Task A accuracy drop (percentage points) after Task B training
+pub const EVAL_AXIS4_MAX_RETENTION_DROP_PP: f32 = 15.0;
+/// Minimum retention advantage ratio required over no-sleep/no-metaplasticity ablation (2x)
+pub const EVAL_AXIS4_MIN_ABLATION_GAIN_RATIO: f32 = 2.0;
+/// Minimum Task B acquisition accuracy (%) ensuring Task A retention is not trivial freeze
+pub const EVAL_AXIS4_MIN_TASK_B_ACC: f32 = 75.0;
+/// Minimum fraction of pre-perturbation accuracy recovered in Axis 5 (80%)
+pub const EVAL_AXIS5_MIN_RECOVERY_RATIO: f32 = 0.80;
+/// Sleep block duration (ticks) evaluated in Axis 6 metabolic & spike efficiency benchmark
+pub const EVAL_AXIS6_SLEEP_TICKS: u32 = 1_500;
+/// Minimum post-sleep 4-term ATP power reduction (%) required in Axis 6
+pub const EVAL_AXIS6_MIN_ATP_SAVINGS_PCT: f32 = 15.0;
+/// Minimum post-sleep awake firing-rate reduction (%) required in Axis 6
+pub const EVAL_AXIS6_MIN_RATE_SAVINGS_PCT: f32 = 15.0;
+/// Maximum allowed post-sleep active firing neuron fraction per tick (10%)
+pub const EVAL_AXIS6_MAX_ACTIVE_FRAC: f32 = 0.10;
+/// Minimum unseen t10k accuracy (%) preserved after NREM sleep (user Stage 3B target)
+pub const EVAL_AXIS6_MIN_POST_SLEEP_ACC: f32 = 90.0;
+/// Maximum allowed unseen t10k accuracy drop (pp) across a sleep consolidation cycle
+pub const EVAL_AXIS6_MAX_ACC_DROP_PP: f32 = 1.0;
+/// Percentage scale constant (100.0) for metric reductions and ratios
+pub const PERCENT_SCALE_F32: f32 = 100.0;
+
+// --- Run Telemetry & Synaptic Diagnostics Constants ---
+/// Block width (images) summarizing rolling learning-curve progression at end of run
+pub const DIAG_LEARNING_BLOCK_IMAGES: usize = 500;
+/// Detailed per-image progress printout limit at the start of MNIST stream
+pub const DIAG_PROGRESS_DETAILED_LIMIT: usize = 200;
+/// Image stride for periodic training/inference progress logging after initial window
+pub const DIAG_PROGRESS_STEP_IMAGES: usize = 100;
+/// Minimum training images required before running unseen t10k snapshot evaluation
+pub const DIAG_MIN_TEST_EVAL_IMAGES: usize = 500;
+/// Image interval for periodic full-synapse WebSocket broadcast in UI mode
+pub const DIAG_UI_SYNAPSE_SYNC_IMAGES: usize = 50;
+/// Silent output wave percentage threshold triggering a responsiveness warning
+pub const DIAG_SILENT_OUT_WARN_PCT: f32 = 5.0;
+/// Minimum per-class unseen recall (%) before flagging class starvation/collapse
+pub const DIAG_MIN_CLASS_RECALL_WARN_PCT: f32 = 20.0;
+/// Adaptive weight quartile boundary Q1 (25% of observed max weight)
+pub const DIAG_WEIGHT_Q1_FRAC: f32 = 0.25;
+/// Adaptive weight quartile boundary Q2 (50% of observed max weight)
+pub const DIAG_WEIGHT_Q2_FRAC: f32 = 0.50;
+/// Adaptive weight quartile boundary Q3 (75% of observed max weight)
+pub const DIAG_WEIGHT_Q3_FRAC: f32 = 0.75;
+/// Percentile fraction for median synaptic weight (p50)
+pub const DIAG_WEIGHT_P50_FRAC: f32 = 0.50;
+/// Percentile fraction for 90th-percentile synaptic weight (p90)
+pub const DIAG_WEIGHT_P90_FRAC: f32 = 0.90;
+/// Tolerance above MIN_SYNAPSE_WEIGHT classifying synapses pinned at weight floor
+pub const DIAG_WEIGHT_FLOOR_EPS: f32 = 1e-4;
+/// Upper spatial length bound (units) for bin 1 in wiring distribution (< 10)
+pub const DIAG_LEN_BIN_1: f32 = 10.0;
+/// Upper spatial length bound (units) for bin 2 in wiring distribution (10-20)
+pub const DIAG_LEN_BIN_2: f32 = 20.0;
+/// Upper spatial length bound (units) for bin 3 in wiring distribution (20-40)
+pub const DIAG_LEN_BIN_3: f32 = 40.0;
+/// Upper spatial length bound (units) for bin 4 in wiring distribution (40-80)
+pub const DIAG_LEN_BIN_4: f32 = 80.0;

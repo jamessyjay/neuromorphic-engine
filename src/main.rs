@@ -95,7 +95,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         if args[i] == "--ablation" {
             if i + 1 >= args.len() {
-                return Err("Missing value for --ablation (expected none, stdp-off, atp-off, or istdp-off)".into());
+                return Err("Missing value for --ablation (expected none, stdp-off, atp-off, istdp-off, or sleep-off)".into());
             }
             mnist_ablation_str = args[i + 1].to_lowercase();
         }
@@ -115,9 +115,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "stdp-off" => neuromorphic_engine::mnist::pipeline::MnistAblation::StdpOff,
         "atp-off" => neuromorphic_engine::mnist::pipeline::MnistAblation::AtpOff,
         "istdp-off" => neuromorphic_engine::mnist::pipeline::MnistAblation::IstdpOff,
+        "sleep-off" => neuromorphic_engine::mnist::pipeline::MnistAblation::SleepMetaOff,
         other => {
             return Err(format!(
-                "Unsupported --ablation '{}' (expected none, stdp-off, atp-off, or istdp-off)",
+                "Unsupported --ablation '{}' (expected none, stdp-off, atp-off, istdp-off, or sleep-off)",
                 other
             )
             .into());

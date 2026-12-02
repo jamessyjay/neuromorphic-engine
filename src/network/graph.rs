@@ -115,7 +115,7 @@ impl NetworkGraph {
         self.rebuild_event_index();
     }
 
-    fn rebuild_event_index(&mut self) {
+    pub fn rebuild_event_index(&mut self) {
         let n_len = self.neurons.len();
         let s_len = self.synapses.len();
         if n_len == 0 || s_len == 0 {
@@ -1280,83 +1280,149 @@ impl NetworkGraph {
 
     pub fn print_synaptic_diagnostics(&self) {
         println!("\n=== SYNAPTIC DIAGNOSTICS (Spec #26) ===");
-        
+
         let total_synapses = self.synapses.len();
         if total_synapses == 0 {
             println!("No synapses to diagnose.");
             return;
         }
 
-        // 1. Branch Utilization
-        let mut branch_counts = [0usize; 16];
-        
-        // 2. Weight Histogram
-        let mut weight_buckets = [0usize; 4]; 
-        
-        // 3. Topological Check
-        let mut total_length = 0.0;
+        let mut branch_counts = [0usize; NUM_BRANCHES];
+        let mut live_weights = Vec::with_capacity(total_synapses);
+        let mut pruned_count = 0usize;
+        let mut non_finite_count = 0usize;
+        let mut excitatory_count = 0usize;
+        let mut inhibitory_count = 0usize;
+        let mut floor_pinned_count = 0usize;
+        let mut total_length = 0.0f32;
         let mut lengths = Vec::with_capacity(total_synapses);
-        
+        let n_len = self.neurons.len();
+
         for s in &self.synapses {
-            let branch_id = (s.flags & 0x0F) as usize;
-            branch_counts[branch_id] += 1;
-            
-            let w = s.weight;
-            if w < 0.5 { weight_buckets[0] += 1; }
-            else if w < 1.0 { weight_buckets[1] += 1; }
-            else if w < 2.0 { weight_buckets[2] += 1; }
-            else { weight_buckets[3] += 1; }
-            
-            let n1 = &self.neurons[s.source_id as usize];
-            let n2 = &self.neurons[s.target_id as usize];
-            
-            let dx = (n1.x as f32 - n2.x as f32) / crate::engine::constants::COORD_SCALE;
-            let dy = (n1.y as f32 - n2.y as f32) / crate::engine::constants::COORD_SCALE;
-            let dz = (n1.z as f32 - n2.z as f32) / crate::engine::constants::COORD_SCALE;
-            
-            let dist = (dx*dx + dy*dy + dz*dz).sqrt();
-            total_length += dist;
-            lengths.push(dist);
+            if !s.weight.is_finite() {
+                non_finite_count += 1;
+                continue;
+            }
+            if s.weight < SYNAPSE_TOMBSTONE_THRESHOLD {
+                pruned_count += 1;
+                continue;
+            }
+
+            let branch_id = (s.flags & SYNAPSE_BRANCH_MASK) as usize;
+            if branch_id < NUM_BRANCHES {
+                branch_counts[branch_id] += 1;
+            }
+
+            if (s.flags & SYNAPSE_FLAG_INHIBITORY) != 0 {
+                inhibitory_count += 1;
+            } else {
+                excitatory_count += 1;
+            }
+            if s.weight <= MIN_SYNAPSE_WEIGHT + DIAG_WEIGHT_FLOOR_EPS {
+                floor_pinned_count += 1;
+            }
+            live_weights.push(s.weight);
+
+            let src_idx = s.source_id as usize;
+            let tgt_idx = s.target_id as usize;
+            if src_idx < n_len && tgt_idx < n_len {
+                let n1 = &self.neurons[src_idx];
+                let n2 = &self.neurons[tgt_idx];
+                let dx = (n1.x as f32 - n2.x as f32) / COORD_SCALE;
+                let dy = (n1.y as f32 - n2.y as f32) / COORD_SCALE;
+                let dz = (n1.z as f32 - n2.z as f32) / COORD_SCALE;
+                let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+                total_length += dist;
+                lengths.push(dist);
+            }
         }
-        
-        println!("1. Branch Utilization Histogram:");
-        for i in 0..16 {
+
+        let live_synapses = live_weights.len();
+        if live_synapses == 0 {
+            println!(
+                "No live synapses (total={}, pruned={}, non_finite={}).",
+                total_synapses, pruned_count, non_finite_count
+            );
+            println!("=====================================\n");
+            return;
+        }
+        let inv_live_pct = PERCENT_SCALE_F32 / (live_synapses as f32);
+
+        println!("1. Branch Utilization Histogram (live={}, pruned={}, non_finite={}):", live_synapses, pruned_count, non_finite_count);
+        for (i, &cnt) in branch_counts.iter().enumerate() {
             let mask = 1u32 << i;
-            let role = if (mask & crate::engine::constants::BRANCH_MASK_PROXIMAL) != 0 {
+            let role = if (mask & BRANCH_MASK_PROXIMAL) != 0 {
                 "Proximal"
-            } else if (mask & crate::engine::constants::BRANCH_MASK_DISTAL) != 0 {
+            } else if (mask & BRANCH_MASK_DISTAL) != 0 {
                 "Distal"
             } else {
                 "Apical"
             };
-            let pct = (branch_counts[i] as f32 / total_synapses as f32) * 100.0;
-            println!("  Branch {:<8} [{:2}]: {:6} synapses ({:5.1}%)", role, i, branch_counts[i], pct);
+            println!("  Branch {:<8} [{:2}]: {:6} synapses ({:5.1}%)", role, i, cnt, cnt as f32 * inv_live_pct);
         }
-        
-        println!("\n2. Weight Histogram (Expected ~80% weak):");
-        println!("  0.0 - 0.5  (Weak)  : {:5.1}%", (weight_buckets[0] as f32 / total_synapses as f32) * 100.0);
-        println!("  0.5 - 1.0  (Medium): {:5.1}%", (weight_buckets[1] as f32 / total_synapses as f32) * 100.0);
-        println!("  1.0 - 2.0  (Strong): {:5.1}%", (weight_buckets[2] as f32 / total_synapses as f32) * 100.0);
-        println!("  2.0 - 5.0+ (Max)   : {:5.1}%", (weight_buckets[3] as f32 / total_synapses as f32) * 100.0);
-        
+
+        live_weights.sort_by(f32::total_cmp);
+        let min_w = live_weights[0];
+        let max_w = live_weights[live_synapses - 1];
+        let p50_idx = ((live_synapses - 1) as f32 * DIAG_WEIGHT_P50_FRAC).round() as usize;
+        let p90_idx = ((live_synapses - 1) as f32 * DIAG_WEIGHT_P90_FRAC).round() as usize;
+        let p50_w = live_weights[p50_idx];
+        let p90_w = live_weights[p90_idx];
+        let mean_w = live_weights.iter().sum::<f32>() / (live_synapses as f32);
+
+        let q1 = max_w * DIAG_WEIGHT_Q1_FRAC;
+        let q2 = max_w * DIAG_WEIGHT_Q2_FRAC;
+        let q3 = max_w * DIAG_WEIGHT_Q3_FRAC;
+        let mut weight_buckets = [0usize; 4];
+        for &w in &live_weights {
+            if w <= q1 {
+                weight_buckets[0] += 1;
+            } else if w <= q2 {
+                weight_buckets[1] += 1;
+            } else if w <= q3 {
+                weight_buckets[2] += 1;
+            } else {
+                weight_buckets[3] += 1;
+            }
+        }
+
+        println!(
+            "\n2. Weight Distribution (exc={}, inh={}, floor_pinned={:.1}%, pruned={}):",
+            excitatory_count,
+            inhibitory_count,
+            floor_pinned_count as f32 * inv_live_pct,
+            pruned_count
+        );
+        println!(
+            "  Quantiles: min={:.4}, p50={:.4}, mean={:.4}, p90={:.4}, max={:.4}",
+            min_w, p50_w, mean_w, p90_w, max_w
+        );
+        println!("  Adaptive Quartiles (relative to observed max={:.4}):", max_w);
+        println!("    [0.0000 - {:.4}] (Weak)  : {:5.1}% ({})", q1, weight_buckets[0] as f32 * inv_live_pct, weight_buckets[0]);
+        println!("    ({:.4} - {:.4}] (Medium): {:5.1}% ({})", q1, q2, weight_buckets[1] as f32 * inv_live_pct, weight_buckets[1]);
+        println!("    ({:.4} - {:.4}] (Strong): {:5.1}% ({})", q2, q3, weight_buckets[2] as f32 * inv_live_pct, weight_buckets[2]);
+        println!("    ({:.4} - {:.4}] (Max)   : {:5.1}% ({})", q3, max_w, weight_buckets[3] as f32 * inv_live_pct, weight_buckets[3]);
+
         println!("\n3. Topological Check (Law -3/2):");
-        let avg_len = total_length / total_synapses as f32;
+        let len_denom = lengths.len().max(1) as f32;
+        let inv_len_pct = PERCENT_SCALE_F32 / len_denom;
+        let avg_len = total_length / len_denom;
         println!("  Average connection length (L): {:.2}", avg_len);
-        
+
         let mut len_buckets = [0usize; 5]; // <10, 10-20, 20-40, 40-80, 80+
         for l in lengths {
-            if l < 10.0 { len_buckets[0] += 1; }
-            else if l < 20.0 { len_buckets[1] += 1; }
-            else if l < 40.0 { len_buckets[2] += 1; }
-            else if l < 80.0 { len_buckets[3] += 1; }
+            if l < DIAG_LEN_BIN_1 { len_buckets[0] += 1; }
+            else if l < DIAG_LEN_BIN_2 { len_buckets[1] += 1; }
+            else if l < DIAG_LEN_BIN_3 { len_buckets[2] += 1; }
+            else if l < DIAG_LEN_BIN_4 { len_buckets[3] += 1; }
             else { len_buckets[4] += 1; }
         }
         println!("  Length Distribution P(L) ~ L^(-3/2):");
-        println!("    L < 10:  {:5.1}%", (len_buckets[0] as f32 / total_synapses as f32) * 100.0);
-        println!("    10-20:   {:5.1}%", (len_buckets[1] as f32 / total_synapses as f32) * 100.0);
-        println!("    20-40:   {:5.1}%", (len_buckets[2] as f32 / total_synapses as f32) * 100.0);
-        println!("    40-80:   {:5.1}%", (len_buckets[3] as f32 / total_synapses as f32) * 100.0);
-        println!("    > 80:    {:5.1}%", (len_buckets[4] as f32 / total_synapses as f32) * 100.0);
+        println!("    L < 10:  {:5.1}%", len_buckets[0] as f32 * inv_len_pct);
+        println!("    10-20:   {:5.1}%", len_buckets[1] as f32 * inv_len_pct);
+        println!("    20-40:   {:5.1}%", len_buckets[2] as f32 * inv_len_pct);
+        println!("    40-80:   {:5.1}%", len_buckets[3] as f32 * inv_len_pct);
+        println!("    > 80:    {:5.1}%", len_buckets[4] as f32 * inv_len_pct);
         println!("=====================================\n");
     }
 }
@@ -1425,6 +1491,239 @@ impl NetworkGraph {
             break; 
         }
     }
+
+    /// Computes instantaneous 4-term physical neuronal ATP power (Tonielli et al. 2026 Eq. 1).
+    pub fn measure_four_term_atp_power(
+        &self,
+        spikes_this_tick: u32,
+        tx_weight_sum: f32,
+    ) -> FourTermAtpPower {
+        let mut alive_count = 0usize;
+        let mut total_in_weight = 0.0f32;
+        for n in &self.neurons {
+            if n.is_alive == 1 {
+                alive_count += 1;
+                total_in_weight += n.total_in_weight.max(0.0);
+            }
+        }
+        let basal = (alive_count as f32) * BASELINE_LEAK_RATE;
+        let maintenance = total_in_weight * ATP_WEIGHT_MAINT_COEFF;
+        let spike = (spikes_this_tick as f32) * ATP_SPIKE_COST;
+        let transmission = tx_weight_sum.max(0.0) * ATP_TX_COST_COEFF;
+        FourTermAtpPower {
+            basal,
+            maintenance,
+            spike,
+            transmission,
+            total: basal + maintenance + spike + transmission,
+        }
+    }
+
+    /// Estimates presynaptic transmitted synaptic conductance sum for neurons firing at `tick`.
+    pub fn estimate_spiking_tx_weight_sum(&self, tick: u32) -> f32 {
+        let n_len = self.neurons.len();
+        let mut sum = 0.0f32;
+        if self.event_index.eligible
+            && self.event_index.neuron_len == n_len
+            && self.event_index.syn_len == self.synapses.len()
+        {
+            for u in 0..n_len {
+                let n = &self.neurons[u];
+                if n.is_alive == 1 && n.last_spike_tick == tick {
+                    let s0 = self.event_index.out_offsets[u];
+                    let s1 = self.event_index.out_offsets[u + 1];
+                    for &sid in &self.event_index.out_syn_ids[s0..s1] {
+                        let w = self.synapses[sid as usize].weight;
+                        if w >= SYNAPSE_TOMBSTONE_THRESHOLD {
+                            sum += w;
+                        }
+                    }
+                }
+            }
+        } else {
+            for s in &self.synapses {
+                if s.weight >= SYNAPSE_TOMBSTONE_THRESHOLD {
+                    let src = s.source_id as usize;
+                    if src < n_len
+                        && self.neurons[src].is_alive == 1
+                        && self.neurons[src].last_spike_tick == tick
+                    {
+                        sum += s.weight;
+                    }
+                }
+            }
+        }
+        sum
+    }
+
+    /// Applies order-preserving Massey Eq. 4 power-law downscaling across non-protected excitatory weights.
+    pub fn apply_massey_sleep_decay(
+        &mut self,
+        sleep_ticks: u32,
+        target_w: f32,
+        protect_syn_predicate: impl Fn(usize, &Synapse) -> bool,
+    ) -> usize {
+        if sleep_ticks == 0 || target_w <= 0.0 {
+            return 0;
+        }
+        let lambda_pow = MASSEY_SLEEP_LAMBDA.powi(sleep_ticks as i32);
+        let ratio_floor = MIN_SYNAPSE_WEIGHT / target_w;
+        let mut downscaled = 0usize;
+        for (idx, s) in self.synapses.iter_mut().enumerate() {
+            if s.weight < SYNAPSE_TOMBSTONE_THRESHOLD
+                || (s.flags & SYNAPSE_FLAG_INHIBITORY) != 0
+                || s.energy_budget_q8 >= NREM_PROTECTED_ENERGY_BUDGET_Q8
+                || protect_syn_predicate(idx, s)
+            {
+                continue;
+            }
+            let ratio = (s.weight / target_w).max(ratio_floor);
+            let next_w = (target_w * ratio.powf(lambda_pow)).clamp(MIN_SYNAPSE_WEIGHT, MAX_SYNAPSE_WEIGHT);
+            if (next_w - s.weight).abs() > f32::EPSILON {
+                s.weight = next_w;
+                downscaled += 1;
+            }
+        }
+        downscaled
+    }
+
+    /// Executes a biophysical NREM slow-oscillation sleep block with Massey decay and in-place microglia pruning.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_nrem_sleep_block(
+        &mut self,
+        start_tick: u32,
+        ticks: u32,
+        env_base: crate::engine::ffi::Environment,
+        sleep_noise_scale: f32,
+        target_w: f32,
+        prune_w_thresh: f32,
+        prune_budget_q8: u16,
+        protect_syn_predicate: impl Fn(usize, &Synapse) -> bool,
+    ) -> NremSleepStats {
+        let total_in_weight_before: f32 = self
+            .neurons
+            .iter()
+            .filter(|n| n.is_alive == 1)
+            .map(|n| n.total_in_weight.max(0.0))
+            .sum();
+
+        for n in &mut self.neurons {
+            n.external_input = 0.0;
+        }
+        let saved_kwta = std::mem::take(&mut self.kwta_groups);
+
+        let sleep_env = crate::engine::ffi::Environment {
+            global_oxygen_level: env_base.global_oxygen_level,
+            global_glucose_level: env_base.global_glucose_level,
+            dopamine_multiplier: NREM_SLEEP_DOPAMINE,
+            toxin_levels: env_base.toxin_levels,
+            light_level: env_base.light_level,
+            stdp_learning_rate: NREM_SLEEP_STDP_LR,
+            wakefulness_multiplier: NREM_SLEEP_WAKEFULNESS,
+            thermal_noise_scale: sleep_noise_scale,
+        };
+
+        let mut sleep_spikes = 0u64;
+        for step in 1..=ticks {
+            let t = start_tick + step;
+            self.tick(t, sleep_env);
+            for n in &self.neurons {
+                if n.is_alive == 1 && n.last_spike_tick == t {
+                    sleep_spikes += 1;
+                }
+            }
+        }
+
+        self.kwta_groups = saved_kwta;
+
+        let downscaled_synapses = self.apply_massey_sleep_decay(ticks, target_w, &protect_syn_predicate);
+
+        // In-place ATP-driven microglia pruning preserves CSR/span indices while dropping low-budget noise spines.
+        let n_len = self.neurons.len();
+        let mut live_in_counts = vec![0usize; n_len];
+        for s in &self.synapses {
+            if s.weight >= SYNAPSE_TOMBSTONE_THRESHOLD {
+                let tid = s.target_id as usize;
+                if tid < n_len {
+                    live_in_counts[tid] += 1;
+                }
+            }
+        }
+
+        let mut pruned_synapses = 0usize;
+        for (idx, s) in self.synapses.iter_mut().enumerate() {
+            if s.weight < SYNAPSE_TOMBSTONE_THRESHOLD
+                || (s.flags & SYNAPSE_FLAG_INHIBITORY) != 0
+                || protect_syn_predicate(idx, s)
+            {
+                continue;
+            }
+            let tid = s.target_id as usize;
+            if tid >= n_len || live_in_counts[tid] <= MIN_SYNAPSES_PER_NEURON {
+                continue;
+            }
+            if s.weight < prune_w_thresh && s.energy_budget_q8 <= prune_budget_q8 {
+                s.weight = SYNAPSE_TOMBSTONE_WEIGHT;
+                s.eligibility_q12 = 0;
+                s.synaptic_cache_q11 = 0;
+                live_in_counts[tid] -= 1;
+                pruned_synapses += 1;
+            }
+        }
+
+        let mut alive_cnt = 0usize;
+        let mut atp_sum = 0.0f32;
+        for n in &mut self.neurons {
+            if n.is_alive == 1 {
+                n.metabolic_wear = 0;
+                n.calcium_level = 0.0;
+                alive_cnt += 1;
+                atp_sum += n.energy_atp;
+            }
+        }
+
+        self.sync_total_in_weights();
+        self.rebuild_event_index();
+
+        let total_in_weight_after: f32 = self
+            .neurons
+            .iter()
+            .filter(|n| n.is_alive == 1)
+            .map(|n| n.total_in_weight.max(0.0))
+            .sum();
+
+        NremSleepStats {
+            ticks_run: ticks,
+            sleep_spikes,
+            pruned_synapses,
+            downscaled_synapses,
+            mean_atp_after: if alive_cnt > 0 { atp_sum / alive_cnt as f32 } else { 0.0 },
+            total_in_weight_before,
+            total_in_weight_after,
+        }
+    }
+}
+
+/// Instantaneous 4-term physical neuronal ATP power breakdown (Tonielli et al. 2026 Eq. 1).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub struct FourTermAtpPower {
+    pub basal: f32,
+    pub maintenance: f32,
+    pub spike: f32,
+    pub transmission: f32,
+    pub total: f32,
+}
+
+/// Summary statistics returned by a biophysical NREM sleep consolidation block.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub struct NremSleepStats {
+    pub ticks_run: u32,
+    pub sleep_spikes: u64,
+    pub pruned_synapses: usize,
+    pub downscaled_synapses: usize,
+    pub mean_atp_after: f32,
+    pub total_in_weight_before: f32,
+    pub total_in_weight_after: f32,
 }
 
 #[cfg(test)]

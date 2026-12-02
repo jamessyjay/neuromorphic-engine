@@ -3,31 +3,37 @@ pub mod scorecard;
 
 use crate::engine::constants::{
     AMPK_ATP_GATE_RATIO, ATP_STRESS_THRESHOLD, BRANCH_TYPE_BASAL, DEFAULT_DOPAMINE,
-    DEFAULT_GLUCOSE, DEFAULT_LIGHT, DEFAULT_OXYGEN, DEFAULT_TOXINS, EVAL_AXIS1_ID,
-    EVAL_AXIS1_MAX_POINTS, EVAL_AXIS2_ID, EVAL_AXIS2_MAX_POINTS, EVAL_AXIS3_FEWSHOT_RATIO,
-    EVAL_AXIS3_ID, EVAL_AXIS3_MAX_POINTS, EVAL_AXIS3_STAGE3B_TARGET_ACC, EVAL_AXIS4_ID,
-    EVAL_AXIS4_MAX_POINTS, EVAL_AXIS5_ID, EVAL_AXIS5_MAX_POINTS, EVAL_AXIS6_ID,
-    EVAL_AXIS6_MAX_POINTS, EVAL_AXIS7_ID, EVAL_AXIS7_LAYOUT_POINTS, EVAL_AXIS7_MAX_POINTS,
-    EVAL_CRIT_AXONAL_DELAY, EVAL_CRIT_DG, EVAL_CRIT_DS, EVAL_CRIT_EARLY_TICKS, EVAL_CRIT_HOP_TICKS,
-    EVAL_CRIT_LAMBDA_MAX, EVAL_CRIT_LAMBDA_MIN, EVAL_CRIT_LATE_TICKS, EVAL_CRIT_NOISE_SCALE,
-    EVAL_CRIT_NUM_E, EVAL_CRIT_NUM_I, EVAL_CRIT_O2, EVAL_CRIT_PULSE_FANOUT,
-    EVAL_CRIT_PULSE_MAX_INTERVAL, EVAL_CRIT_PULSE_MIN_INTERVAL, EVAL_CRIT_PULSE_MV,
-    EVAL_CRIT_P_EE, EVAL_CRIT_P_EI, EVAL_CRIT_P_IE, EVAL_CRIT_P_II, EVAL_CRIT_RATE_MAX_HZ,
-    EVAL_CRIT_RATE_MIN_HZ, EVAL_CRIT_STDP_LR, EVAL_CRIT_SUPPLY_RATE, EVAL_CRIT_TICKS,
-    EVAL_CRIT_TILE_COORD, EVAL_CRIT_W_EE_SUB, EVAL_CRIT_W_EE_SUP, EVAL_CRIT_W_EI,
-    EVAL_CRIT_W_IE, EVAL_CRIT_W_II, EVAL_INV_U_DRIVE_MV, EVAL_INV_U_DRIVE_PROB,
-    EVAL_INV_U_HYPER_WAKEFULNESS, EVAL_INV_U_HYPO_GLUCOSE, EVAL_INV_U_HYPO_O2,
-    EVAL_INV_U_LTP_HYPO_O2, EVAL_INV_U_MEASURE_TICKS, EVAL_INV_U_NOISE_SCALE,
-    EVAL_INV_U_NORMO_MAX_HZ, EVAL_INV_U_NORMO_MIN_HZ, EVAL_INV_U_NUM_E, EVAL_INV_U_NUM_I,
-    EVAL_INV_U_PAIR_BASELINE_TICK, EVAL_INV_U_PAIR_COUNT, EVAL_INV_U_PAIR_INIT_W,
-    EVAL_INV_U_PAIR_LAG_TICKS, EVAL_INV_U_PAIR_PULSE_MV, EVAL_INV_U_PAIR_SETTLE_END_TICK,
-    EVAL_INV_U_PAIR_SPACING_TICKS, EVAL_INV_U_PAIR_STDP_LR, EVAL_INV_U_PAIR_TAIL_TICKS,
-    EVAL_INV_U_P_CONN, EVAL_INV_U_STDP_LR, EVAL_INV_U_WARMUP_TICKS, EVAL_INV_U_W_EE,
-    EVAL_INV_U_W_EI, EVAL_INV_U_W_IE, EVAL_INV_U_W_II, EVAL_LLTP_FROZEN_TOL,
+    DEFAULT_GLUCOSE, DEFAULT_LIGHT, DEFAULT_OXYGEN, DEFAULT_TOXINS, EPROP_THIRD_FACTOR_EPS,
+    EVAL_AXIS1_ID, EVAL_AXIS1_MAX_POINTS, EVAL_AXIS2_ID, EVAL_AXIS2_MAX_POINTS,
+    EVAL_AXIS3_FEWSHOT_RATIO, EVAL_AXIS3_ID, EVAL_AXIS3_MAX_POINTS, EVAL_AXIS3_STAGE3B_TARGET_ACC,
+    EVAL_AXIS4_ID, EVAL_AXIS4_MAX_POINTS, EVAL_AXIS4_MAX_RETENTION_DROP_PP,
+    EVAL_AXIS4_MIN_ABLATION_GAIN_RATIO, EVAL_AXIS4_MIN_TASK_B_ACC,
+    EVAL_AXIS4_SPLIT_TASK_A_MAX_LABEL, EVAL_AXIS4_TASK_IMAGES, EVAL_AXIS5_ID,
+    EVAL_AXIS5_MAX_POINTS, EVAL_AXIS5_MIN_RECOVERY_RATIO, EVAL_AXIS6_ID, EVAL_AXIS6_MAX_ACC_DROP_PP,
+    EVAL_AXIS6_MAX_ACTIVE_FRAC, EVAL_AXIS6_MAX_POINTS, EVAL_AXIS6_MIN_ATP_SAVINGS_PCT,
+    EVAL_AXIS6_MIN_POST_SLEEP_ACC, EVAL_AXIS6_MIN_RATE_SAVINGS_PCT, EVAL_AXIS6_SLEEP_TICKS,
+    EVAL_AXIS7_ID, EVAL_AXIS7_LAYOUT_POINTS, EVAL_AXIS7_MAX_POINTS, EVAL_CRIT_AXONAL_DELAY,
+    EVAL_CRIT_DG, EVAL_CRIT_DS, EVAL_CRIT_EARLY_TICKS, EVAL_CRIT_HOP_TICKS, EVAL_CRIT_LAMBDA_MAX,
+    EVAL_CRIT_LAMBDA_MIN, EVAL_CRIT_LATE_TICKS, EVAL_CRIT_NOISE_SCALE, EVAL_CRIT_NUM_E,
+    EVAL_CRIT_NUM_I, EVAL_CRIT_O2, EVAL_CRIT_PULSE_FANOUT, EVAL_CRIT_PULSE_MAX_INTERVAL,
+    EVAL_CRIT_PULSE_MIN_INTERVAL, EVAL_CRIT_PULSE_MV, EVAL_CRIT_P_EE, EVAL_CRIT_P_EI,
+    EVAL_CRIT_P_IE, EVAL_CRIT_P_II, EVAL_CRIT_RATE_MAX_HZ, EVAL_CRIT_RATE_MIN_HZ,
+    EVAL_CRIT_STDP_LR, EVAL_CRIT_SUPPLY_RATE, EVAL_CRIT_TICKS, EVAL_CRIT_TILE_COORD,
+    EVAL_CRIT_W_EE_SUB, EVAL_CRIT_W_EE_SUP, EVAL_CRIT_W_EI, EVAL_CRIT_W_IE, EVAL_CRIT_W_II,
+    EVAL_INV_U_DRIVE_MV, EVAL_INV_U_DRIVE_PROB, EVAL_INV_U_HYPER_WAKEFULNESS,
+    EVAL_INV_U_HYPO_GLUCOSE, EVAL_INV_U_HYPO_O2, EVAL_INV_U_LTP_HYPO_O2, EVAL_INV_U_MEASURE_TICKS,
+    EVAL_INV_U_NOISE_SCALE, EVAL_INV_U_NORMO_MAX_HZ, EVAL_INV_U_NORMO_MIN_HZ, EVAL_INV_U_NUM_E,
+    EVAL_INV_U_NUM_I, EVAL_INV_U_PAIR_BASELINE_TICK, EVAL_INV_U_PAIR_COUNT,
+    EVAL_INV_U_PAIR_INIT_W, EVAL_INV_U_PAIR_LAG_TICKS, EVAL_INV_U_PAIR_PULSE_MV,
+    EVAL_INV_U_PAIR_SETTLE_END_TICK, EVAL_INV_U_PAIR_SPACING_TICKS, EVAL_INV_U_PAIR_STDP_LR,
+    EVAL_INV_U_PAIR_TAIL_TICKS, EVAL_INV_U_P_CONN, EVAL_INV_U_STDP_LR, EVAL_INV_U_WARMUP_TICKS,
+    EVAL_INV_U_W_EE, EVAL_INV_U_W_EI, EVAL_INV_U_W_IE, EVAL_INV_U_W_II, EVAL_LLTP_FROZEN_TOL,
     EVAL_LLTP_MIN_CONSOLIDATED_DW, EVAL_MAX_TIER, EVAL_MNIST_TEST_COUNT, EVAL_MNIST_TRAIN_COUNT,
     EVAL_PROBE_RNG_SEED, EVAL_ZERO_POINTS, HIGH_DOPAMINE, METRIC_MAX_F32,
-    MNIST_FEWSHOT_SPLIT_IMAGES, NETWORK_GRACE_PERIOD_TICKS, PROXIMAL_BRANCH_COUNT,
-    SECONDS_PER_TICK, WAKEFULNESS_BASELINE,
+    MNIST_FEWSHOT_SPLIT_IMAGES, NETWORK_GRACE_PERIOD_TICKS,
+    NREM_SLEEP_BLOCK_TICKS, PERCENT_SCALE_F32, PERTURB_LESION_FRACTION,
+    PERTURB_LESION_SEED, PERTURB_MAX_RECOVERY_TICKS, PROXIMAL_BRANCH_COUNT, SECONDS_PER_TICK,
+    WAKEFULNESS_BASELINE,
 };
 use crate::engine::ffi::{
     init_neuron, BaseNeuron, Compartment, Environment, NeuronType, Synapse,
@@ -36,7 +42,7 @@ use crate::eval::anti_cheat::{
     audit_environment_and_layouts, env_bounds_valid, layouts_valid, EvalProtocolFlags,
 };
 use crate::eval::scorecard::{AxisScore, EvalScorecard, MetricCheck};
-use crate::mnist::pipeline::{MnistAblation, MnistArch, MnistPipeline};
+use crate::mnist::pipeline::{MnistAblation, MnistArch, MnistPerturbation, MnistPipeline};
 use crate::mnist::MnistDataset;
 use crate::network::graph::NetworkGraph;
 use rand::rngs::StdRng;
@@ -584,20 +590,17 @@ fn probe_diffusive_astrocyte_criticality() -> MetricCheck {
     }
 }
 
-fn probe_phase3_online_mnist(data_dir: &str) -> (bool, Vec<MetricCheck>) {
-    let mnist_check = probe_mnist_dataset(data_dir);
-    let ds = match MnistDataset::load_from_dir(data_dir) {
-        Ok(ds) => ds,
-        Err(_) => return (false, vec![mnist_check]),
-    };
-
+fn probe_phase3_online_mnist(
+    ds: &MnistDataset,
+    mnist_check: MetricCheck,
+) -> (bool, Vec<MetricCheck>, Option<MnistPipeline>) {
     let mut pipeline = MnistPipeline::new(MnistArch::Stage3B { shared_weights: true }, MnistAblation::None);
     let total_train = ds.train.images.len();
     let mut fewshot_acc = EVAL_ZERO_POINTS;
 
     for (idx, (img, &lbl)) in ds.train.images.iter().zip(ds.train.labels.iter()).enumerate() {
         let res = pipeline.present_image(img, lbl, true, false, |_, _, _, _, _| {});
-        if (idx + 1) % 10_000 == 0 || idx + 1 == total_train {
+        if (idx + 1) % EVAL_MNIST_TEST_COUNT == 0 || idx + 1 == total_train {
             println!(
                 "[EVAL AXIS 3] Trained {}/{} | Rolling(100): {:.1}% | Target ATP: {:.1}",
                 idx + 1,
@@ -620,7 +623,7 @@ fn probe_phase3_online_mnist(data_dir: &str) -> (bool, Vec<MetricCheck>) {
     }
 
     let (final_acc, silent_pct, mean_atp) = pipeline.evaluate_t10k_snapshot(&ds.test.images, &ds.test.labels);
-    let fewshot_ratio = if final_acc > 0.0 { fewshot_acc / final_acc } else { 0.0 };
+    let fewshot_ratio = if final_acc > EVAL_ZERO_POINTS { fewshot_acc / final_acc } else { EVAL_ZERO_POINTS };
 
     let final_check = MetricCheck {
         name: "Stage 3B Unseen t10k Accuracy (60k Online Stream)".to_string(),
@@ -640,7 +643,273 @@ fn probe_phase3_online_mnist(data_dir: &str) -> (bool, Vec<MetricCheck>) {
         passed: fewshot_ratio >= EVAL_AXIS3_FEWSHOT_RATIO,
     };
     let passed = mnist_check.passed && final_check.passed && fewshot_check.passed;
-    (passed, vec![mnist_check, final_check, fewshot_check])
+    (passed, vec![mnist_check, final_check, fewshot_check], Some(pipeline))
+}
+
+fn filter_mnist_split(
+    images: &[Vec<f32>],
+    labels: &[u8],
+    task_a: bool,
+    limit: Option<usize>,
+) -> (Vec<Vec<f32>>, Vec<u8>) {
+    let mut out_imgs = Vec::new();
+    let mut out_lbls = Vec::new();
+    for (img, &lbl) in images.iter().zip(labels.iter()) {
+        let is_a = lbl <= EVAL_AXIS4_SPLIT_TASK_A_MAX_LABEL;
+        if is_a == task_a {
+            out_imgs.push(img.clone());
+            out_lbls.push(lbl);
+            if let Some(cap) = limit {
+                if out_imgs.len() >= cap {
+                    break;
+                }
+            }
+        }
+    }
+    (out_imgs, out_lbls)
+}
+
+fn run_split_mnist_stream(
+    ablation: MnistAblation,
+    train_a: &(Vec<Vec<f32>>, Vec<u8>),
+    train_b: &(Vec<Vec<f32>>, Vec<u8>),
+    test_a: &(Vec<Vec<f32>>, Vec<u8>),
+    test_b: &(Vec<Vec<f32>>, Vec<u8>),
+) -> (f32, f32, f32) {
+    let mut pipeline = MnistPipeline::new(MnistArch::Stage3B { shared_weights: true }, ablation);
+
+    // Phase A: continuous stream on digits 0..=4 followed by NREM sleep consolidation before Task B.
+    for (img, &lbl) in train_a.0.iter().zip(train_a.1.iter()) {
+        let _ = pipeline.present_image(img, lbl, true, false, |_, _, _, _, _| {});
+    }
+    if ablation != MnistAblation::SleepMetaOff {
+        let _ = pipeline.run_nrem_sleep_consolidation(EVAL_AXIS6_SLEEP_TICKS);
+    }
+    let (acc_a_before, _, _) = pipeline.evaluate_t10k_snapshot(&test_a.0, &test_a.1);
+
+    // Phase B: unbroken continuation on digits 5..=9 with ZERO raw Task A replay.
+    for (img, &lbl) in train_b.0.iter().zip(train_b.1.iter()) {
+        let _ = pipeline.present_image(img, lbl, true, false, |_, _, _, _, _| {});
+    }
+    if ablation != MnistAblation::SleepMetaOff {
+        let _ = pipeline.run_nrem_sleep_consolidation(NREM_SLEEP_BLOCK_TICKS);
+    }
+
+    let (acc_a_after, _, _) = pipeline.evaluate_t10k_snapshot(&test_a.0, &test_a.1);
+    let (acc_b_after, _, _) = pipeline.evaluate_t10k_snapshot(&test_b.0, &test_b.1);
+    (acc_a_before, acc_a_after, acc_b_after)
+}
+
+fn probe_phase4_split_mnist(ds: &MnistDataset) -> (bool, Vec<MetricCheck>) {
+    let train_a = filter_mnist_split(&ds.train.images, &ds.train.labels, true, Some(EVAL_AXIS4_TASK_IMAGES));
+    let train_b = filter_mnist_split(&ds.train.images, &ds.train.labels, false, Some(EVAL_AXIS4_TASK_IMAGES));
+    let test_a = filter_mnist_split(&ds.test.images, &ds.test.labels, true, None);
+    let test_b = filter_mnist_split(&ds.test.images, &ds.test.labels, false, None);
+
+    let (a_before, a_after, b_after) = run_split_mnist_stream(MnistAblation::None, &train_a, &train_b, &test_a, &test_b);
+    let drop_sleep = (a_before - a_after).max(EVAL_ZERO_POINTS);
+
+    let (ab_a_before, ab_a_after, ab_b_after) = run_split_mnist_stream(MnistAblation::SleepMetaOff, &train_a, &train_b, &test_a, &test_b);
+    let drop_ablation = (ab_a_before - ab_a_after).max(EVAL_ZERO_POINTS);
+
+    println!(
+        "[EVAL AXIS 4] Split-MNIST (0-4 -> 5-9): Sleep+Meta TaskA {:.2}%->{:.2}% (drop {:.2} pp) TaskB {:.2}% | NoSleep Ablation TaskA {:.2}%->{:.2}% (drop {:.2} pp) TaskB {:.2}%",
+        a_before, a_after, drop_sleep, b_after, ab_a_before, ab_a_after, drop_ablation, ab_b_after
+    );
+
+    let retention_check = MetricCheck {
+        name: "Split-MNIST Task A Retention (0-4 after 5-9, Zero Replay)".to_string(),
+        value: format!("{:.2}% -> {:.2}% (drop {:.2} pp)", a_before, a_after, drop_sleep),
+        target: format!("drop <= {:.1} pp", EVAL_AXIS4_MAX_RETENTION_DROP_PP),
+        passed: drop_sleep <= EVAL_AXIS4_MAX_RETENTION_DROP_PP,
+    };
+    let task_b_check = MetricCheck {
+        name: "Split-MNIST Task B Continual Acquisition (5-9)".to_string(),
+        value: format!("{:.2}%", b_after),
+        target: format!(">= {:.1}%", EVAL_AXIS4_MIN_TASK_B_ACC),
+        passed: b_after >= EVAL_AXIS4_MIN_TASK_B_ACC,
+    };
+    let ablation_ratio = if drop_sleep > EPROP_THIRD_FACTOR_EPS {
+        drop_ablation / drop_sleep
+    } else {
+        drop_ablation
+    };
+    let ablation_ok = drop_ablation >= EVAL_AXIS4_MIN_ABLATION_GAIN_RATIO * drop_sleep
+        && drop_ablation > EVAL_AXIS4_MAX_RETENTION_DROP_PP;
+    let ablation_check = MetricCheck {
+        name: "Split-MNIST vs Sleep+Malkin-OFF Ablation".to_string(),
+        value: format!(
+            "sleep_drop={:.2} pp vs ablation_drop={:.2} pp ({:.2}x)",
+            drop_sleep, drop_ablation, ablation_ratio
+        ),
+        target: format!(">= {:.1}x better retention than ablation", EVAL_AXIS4_MIN_ABLATION_GAIN_RATIO),
+        passed: ablation_ok,
+    };
+    let passed = retention_check.passed && task_b_check.passed && ablation_check.passed;
+    (passed, vec![retention_check, task_b_check, ablation_check])
+}
+
+fn eval_perturbation_recovery(
+    trained: &MnistPipeline,
+    ds: &MnistDataset,
+    pert: MnistPerturbation,
+    base_acc: f32,
+) -> (f32, u32, bool) {
+    let mut stream = trained.clone();
+    if pert == MnistPerturbation::NeuronLesion10 {
+        let _killed = stream.apply_hidden_lesion(PERTURB_LESION_FRACTION, PERTURB_LESION_SEED);
+    }
+
+    let test_imgs: Vec<Vec<f32>> = ds
+        .test
+        .images
+        .iter()
+        .map(|img| MnistPipeline::transform_mnist_image(img, pert))
+        .collect();
+    let max_images = (PERTURB_MAX_RECOVERY_TICKS / stream.trial_ticks().max(1)) as usize;
+    let target_acc = base_acc * EVAL_AXIS5_MIN_RECOVERY_RATIO;
+    let start_tick = stream.current_tick;
+    let checkpoint_step = crate::engine::constants::MNIST_L1_WARMUP_IMAGES;
+    let train_len = ds.train.images.len();
+
+    let mut best_acc = EVAL_ZERO_POINTS;
+    let mut recovery_ticks = PERTURB_MAX_RECOVERY_TICKS;
+    let diag_n = crate::engine::constants::MNIST_DIAG_TEST_SAMPLES.min(test_imgs.len());
+    for i in 0..max_images {
+        let idx = i % train_len;
+        let xformed = MnistPipeline::transform_mnist_image(&ds.train.images[idx], pert);
+        let _ = stream.present_image(&xformed, ds.train.labels[idx], true, false, |_, _, _, _, _| {});
+        let is_last = (i + 1) == max_images;
+        let is_checkpoint = (i + 1) % checkpoint_step == 0 || is_last;
+        if is_checkpoint {
+            let (probe_acc, _, _) = stream.evaluate_t10k_snapshot(&test_imgs[..diag_n], &ds.test.labels[..diag_n]);
+            if is_last || probe_acc >= target_acc {
+                let (acc, _, _) = stream.evaluate_t10k_snapshot(&test_imgs, &ds.test.labels);
+                let elapsed_ticks = stream.current_tick - start_tick;
+                if acc > best_acc {
+                    best_acc = acc;
+                }
+                if acc >= target_acc {
+                    recovery_ticks = elapsed_ticks;
+                    break;
+                }
+            }
+        }
+    }
+    let passed = best_acc >= target_acc && recovery_ticks <= PERTURB_MAX_RECOVERY_TICKS;
+    (best_acc, recovery_ticks, passed)
+}
+
+fn probe_phase4_live_perturbations(trained: &MnistPipeline, ds: &MnistDataset) -> (bool, Vec<MetricCheck>) {
+    let (base_acc, _, _) = trained.evaluate_t10k_snapshot(&ds.test.images, &ds.test.labels);
+    let target_acc = base_acc * EVAL_AXIS5_MIN_RECOVERY_RATIO;
+
+    let specs = [
+        ("Contrast Inversion", MnistPerturbation::ContrastInvert),
+        ("45-deg Rotation", MnistPerturbation::Rotate45),
+        ("10% Hidden Neuron Lesion", MnistPerturbation::NeuronLesion10),
+    ];
+    let mut checks = Vec::with_capacity(specs.len());
+    let mut all_ok = true;
+    for (label, pert) in specs {
+        let (rec_acc, rec_ticks, ok) = eval_perturbation_recovery(trained, ds, pert, base_acc);
+        println!(
+            "[EVAL AXIS 5] {}: {:.2}% recovered vs target {:.2}% ({:.1}% of baseline {:.2}%) in {} ticks [{}]",
+            label,
+            rec_acc,
+            target_acc,
+            (rec_acc / base_acc.max(EPROP_THIRD_FACTOR_EPS)) * PERCENT_SCALE_F32,
+            base_acc,
+            rec_ticks,
+            if ok { "PASS" } else { "FAIL" }
+        );
+        if !ok {
+            all_ok = false;
+        }
+        checks.push(MetricCheck {
+            name: format!("Live Perturbation Recovery: {}", label),
+            value: format!(
+                "{:.2}% ({:.1}% of baseline {:.2}%) in {} ticks",
+                rec_acc,
+                (rec_acc / base_acc.max(EPROP_THIRD_FACTOR_EPS)) * PERCENT_SCALE_F32,
+                base_acc,
+                rec_ticks
+            ),
+            target: format!(">= {:.2}% (80% baseline) within <= {} ticks", target_acc, PERTURB_MAX_RECOVERY_TICKS),
+            passed: ok,
+        });
+    }
+    (all_ok, checks)
+}
+
+fn probe_phase4_sleep_efficiency(trained: &MnistPipeline, ds: &MnistDataset) -> (bool, Vec<MetricCheck>) {
+    let pre = trained.evaluate_t10k_with_power(&ds.test.images, &ds.test.labels, MnistPerturbation::None);
+    let mut asleep = trained.clone();
+    let sleep_stats = asleep.run_nrem_sleep_consolidation(EVAL_AXIS6_SLEEP_TICKS);
+    let post = asleep.evaluate_t10k_with_power(&ds.test.images, &ds.test.labels, MnistPerturbation::None);
+
+    let atp_savings_pct = ((pre.mean_four_term_power_per_tick - post.mean_four_term_power_per_tick)
+        / pre.mean_four_term_power_per_tick.max(EPROP_THIRD_FACTOR_EPS))
+        * PERCENT_SCALE_F32;
+    let rate_savings_pct = ((pre.mean_spikes_per_img - post.mean_spikes_per_img)
+        / pre.mean_spikes_per_img.max(EPROP_THIRD_FACTOR_EPS))
+        * PERCENT_SCALE_F32;
+
+    println!(
+        "[EVAL AXIS 6] Pre-Sleep: Acc={:.2}%, Power={:.2} ATP/tick, Rate={:.1} spk/img | Post-Sleep: Acc={:.2}%, Power={:.2} (-{:.1}%), Rate={:.1} (-{:.1}%), ActiveFrac={:.3}, Pruned={}",
+        pre.accuracy_pct,
+        pre.mean_four_term_power_per_tick,
+        pre.mean_spikes_per_img,
+        post.accuracy_pct,
+        post.mean_four_term_power_per_tick,
+        atp_savings_pct,
+        post.mean_spikes_per_img,
+        rate_savings_pct,
+        post.active_firing_frac_per_tick,
+        sleep_stats.pruned_synapses
+    );
+
+    let power_check = MetricCheck {
+        name: "Post-Sleep 4-Term ATP Power Reduction".to_string(),
+        value: format!(
+            "{:.1}% ({:.2} -> {:.2} ATP/tick, pruned {} syn)",
+            atp_savings_pct,
+            pre.mean_four_term_power_per_tick,
+            post.mean_four_term_power_per_tick,
+            sleep_stats.pruned_synapses
+        ),
+        target: format!(">= {:.1}%", EVAL_AXIS6_MIN_ATP_SAVINGS_PCT),
+        passed: atp_savings_pct >= EVAL_AXIS6_MIN_ATP_SAVINGS_PCT,
+    };
+    let rate_check = MetricCheck {
+        name: "Post-Sleep Awake Firing Rate & Sparsity".to_string(),
+        value: format!(
+            "-{:.1}% ({:.1} -> {:.1} spk/img, active_frac={:.2}%)",
+            rate_savings_pct,
+            pre.mean_spikes_per_img,
+            post.mean_spikes_per_img,
+            post.active_firing_frac_per_tick * PERCENT_SCALE_F32
+        ),
+        target: format!(
+            "drop >= {:.1}% & active_frac <= {:.0}%",
+            EVAL_AXIS6_MIN_RATE_SAVINGS_PCT,
+            EVAL_AXIS6_MAX_ACTIVE_FRAC * PERCENT_SCALE_F32
+        ),
+        passed: rate_savings_pct >= EVAL_AXIS6_MIN_RATE_SAVINGS_PCT
+            && post.active_firing_frac_per_tick <= EVAL_AXIS6_MAX_ACTIVE_FRAC,
+    };
+    let acc_check = MetricCheck {
+        name: "Post-Sleep Unseen t10k Accuracy Preservation".to_string(),
+        value: format!("{:.2}% (pre-sleep {:.2}%)", post.accuracy_pct, pre.accuracy_pct),
+        target: format!(
+            ">= {:.1}% & >= pre - {:.1} pp",
+            EVAL_AXIS6_MIN_POST_SLEEP_ACC, EVAL_AXIS6_MAX_ACC_DROP_PP
+        ),
+        passed: post.accuracy_pct >= EVAL_AXIS6_MIN_POST_SLEEP_ACC
+            && post.accuracy_pct >= pre.accuracy_pct - EVAL_AXIS6_MAX_ACC_DROP_PP,
+    };
+    let passed = power_check.passed && rate_check.passed && acc_check.passed;
+    (passed, vec![power_check, rate_check, acc_check])
 }
 
 pub fn run_eval_tier(
@@ -704,14 +973,32 @@ pub fn run_eval_tier(
         metrics: vec![inv_u_check, crit_check],
     };
 
-    let (axis3_passed, axis3_status, axis3_metrics) = if tier == 0 {
-        let mnist_check = probe_mnist_dataset(data_dir);
-        (false, "Pending (Tier 1+)".to_string(), vec![mnist_check])
+    let mnist_check = probe_mnist_dataset(data_dir);
+    let (ds_opt, trained_opt, axis3_tup, axis4_tup) = if tier == 0 {
+        (
+            None,
+            None,
+            (false, "Pending (Tier 1+)".to_string(), vec![mnist_check]),
+            (false, "Pending (Tier 1+)".to_string(), vec![]),
+        )
     } else {
-        let (passed, metrics) = probe_phase3_online_mnist(data_dir);
-        let status = if passed { "PASS" } else { "FAIL" }.to_string();
-        (passed, status, metrics)
+        match MnistDataset::load_from_dir(data_dir) {
+            Ok(ds) => {
+                let (p3, m3, trained) = probe_phase3_online_mnist(&ds, mnist_check);
+                let s3 = if p3 { "PASS" } else { "FAIL" }.to_string();
+                let (p4, m4) = probe_phase4_split_mnist(&ds);
+                let s4 = if p4 { "PASS" } else { "FAIL" }.to_string();
+                (Some(ds), trained, (p3, s3, m3), (p4, s4, m4))
+            }
+            Err(_) => (
+                None,
+                None,
+                (false, "FAIL".to_string(), vec![mnist_check]),
+                (false, "FAIL".to_string(), vec![]),
+            ),
+        }
     };
+    let (axis3_passed, axis3_status, axis3_metrics) = axis3_tup;
     let axis3 = AxisScore {
         id: EVAL_AXIS3_ID,
         name: "Online Few-Shot Acquisition".to_string(),
@@ -726,34 +1013,74 @@ pub fn run_eval_tier(
         metrics: axis3_metrics,
     };
 
+    let (axis4_passed, axis4_status, axis4_metrics) = axis4_tup;
     let axis4 = AxisScore {
         id: EVAL_AXIS4_ID,
         name: "Continual Learning & Retention".to_string(),
         max_points: EVAL_AXIS4_MAX_POINTS,
-        earned_points: EVAL_ZERO_POINTS,
-        passed: false,
-        status: "Pending (Phase 4)".to_string(),
-        metrics: vec![],
+        earned_points: if axis4_passed {
+            EVAL_AXIS4_MAX_POINTS
+        } else {
+            EVAL_ZERO_POINTS
+        },
+        passed: axis4_passed,
+        status: axis4_status,
+        metrics: axis4_metrics,
     };
+
+    let (axis5_passed, axis5_status, axis5_metrics, axis6_passed, axis6_status, axis6_metrics) =
+        if tier < EVAL_MAX_TIER {
+            (
+                false,
+                "Pending (Tier 2)".to_string(),
+                vec![],
+                false,
+                "Pending (Tier 2)".to_string(),
+                vec![],
+            )
+        } else if let (Some(ds), Some(trained)) = (ds_opt.as_ref(), trained_opt.as_ref()) {
+            let (p5, m5) = probe_phase4_live_perturbations(trained, ds);
+            let s5 = if p5 { "PASS" } else { "FAIL" }.to_string();
+            let (p6, m6) = probe_phase4_sleep_efficiency(trained, ds);
+            let s6 = if p6 { "PASS" } else { "FAIL" }.to_string();
+            (p5, s5, m5, p6, s6, m6)
+        } else {
+            (
+                false,
+                "FAIL".to_string(),
+                vec![],
+                false,
+                "FAIL".to_string(),
+                vec![],
+            )
+        };
 
     let axis5 = AxisScore {
         id: EVAL_AXIS5_ID,
         name: "On-the-Fly Perturbation Adaptation".to_string(),
         max_points: EVAL_AXIS5_MAX_POINTS,
-        earned_points: EVAL_ZERO_POINTS,
-        passed: false,
-        status: "Pending (Phase 4)".to_string(),
-        metrics: vec![],
+        earned_points: if axis5_passed {
+            EVAL_AXIS5_MAX_POINTS
+        } else {
+            EVAL_ZERO_POINTS
+        },
+        passed: axis5_passed,
+        status: axis5_status,
+        metrics: axis5_metrics,
     };
 
     let axis6 = AxisScore {
         id: EVAL_AXIS6_ID,
         name: "Metabolic & Spike Efficiency".to_string(),
         max_points: EVAL_AXIS6_MAX_POINTS,
-        earned_points: EVAL_ZERO_POINTS,
-        passed: false,
-        status: "Pending (Phase 4)".to_string(),
-        metrics: vec![],
+        earned_points: if axis6_passed {
+            EVAL_AXIS6_MAX_POINTS
+        } else {
+            EVAL_ZERO_POINTS
+        },
+        passed: axis6_passed,
+        status: axis6_status,
+        metrics: axis6_metrics,
     };
 
     let layout_ok = layouts_valid();

@@ -2,8 +2,9 @@ use crate::engine::constants::*;
 use crate::engine::environment::RewardCritic;
 use crate::engine::ffi::{Environment, NeuronType};
 use crate::mnist::retina::DoGRetina;
-use crate::network::graph::{KwtaGroup, NetworkGraph};
+use crate::network::graph::{KwtaGroup, NetworkGraph, NremSleepStats};
 use rand::rngs::StdRng;
+use rand::seq::SliceRandom;
 use rand::{RngExt, SeedableRng};
 use std::collections::VecDeque;
 
@@ -16,13 +17,34 @@ pub enum MnistArch {
     Stage3B { shared_weights: bool },
 }
 
-/// Phase 3 ablation switches verifying causal biological contributions.
+/// Phase 3 & 4 ablation switches verifying causal biological contributions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MnistAblation {
     None,
     StdpOff,
     AtpOff,
     IstdpOff,
+    SleepMetaOff,
+}
+
+/// Live mid-stream visual/structural perturbation modes evaluated in Phase 4 Axis 5.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MnistPerturbation {
+    None,
+    ContrastInvert,
+    Rotate45,
+    NeuronLesion10,
+}
+
+/// Full evaluation snapshot including unseen accuracy, firing rate, and 4-term physical ATP power.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EvalSnapshot {
+    pub accuracy_pct: f32,
+    pub silent_out_pct: f32,
+    pub mean_target_atp: f32,
+    pub mean_four_term_power_per_tick: f32,
+    pub mean_spikes_per_img: f32,
+    pub active_firing_frac_per_tick: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -57,6 +79,7 @@ pub struct MnistPipeline {
     pub critic: RewardCritic,
     pub current_tick: u32,
     pub images_seen: usize,
+    pub post_sleep_sparse: bool,
     pub rolling_hits: VecDeque<bool>,
 
     retina_range: (usize, usize),
@@ -144,6 +167,7 @@ impl MnistPipeline {
             ),
             current_tick: 0,
             images_seen: 0,
+            post_sleep_sparse: false,
             rolling_hits: VecDeque::with_capacity(MNIST_CRITIC_WINDOW),
             retina_range: built.retina_range,
             l1_range: built.l1_range,
@@ -842,8 +866,23 @@ impl MnistPipeline {
         label: u8,
         is_training: bool,
         emit_ui: bool,
-        mut on_tick: F,
+        on_tick: F,
     ) -> TrialResult
+    where
+        F: FnMut(&NetworkGraph, &Environment, u32, u32, &[f32]),
+    {
+        self.present_image_inner(image, label, is_training, emit_ui, false, on_tick).0
+    }
+
+    fn present_image_inner<F>(
+        &mut self,
+        image: &[f32],
+        label: u8,
+        is_training: bool,
+        emit_ui: bool,
+        track_power: bool,
+        mut on_tick: F,
+    ) -> (TrialResult, u32, f32)
     where
         F: FnMut(&NetworkGraph, &Environment, u32, u32, &[f32]),
     {
@@ -862,6 +901,8 @@ impl MnistPipeline {
         let (l1_s, l1_n) = self.l1_range;
         let (out_s, out_n) = self.out_range;
         let per_class = out_n / MNIST_NUM_CLASSES;
+        let mut wave_total_spikes = 0u32;
+        let mut wave_power_sum = EVAL_ZERO_POINTS;
 
         let mut l1_fired_flag = vec![false; l1_n];
         let mut l1_col_wins = match self.arch {
@@ -908,10 +949,17 @@ impl MnistPipeline {
             let tick = self.current_tick;
 
             if phase <= MNIST_STIM_TICKS {
+                let stim_span = (MNIST_STIM_TICKS.saturating_sub(1)).max(1) as f32;
+                let drive_span = RETINA_SPIKE_DRIVE_MV - RETINA_DRIVE_MIN_MV;
                 for r in 0..ret_n {
                     let lat = latencies[r] as u32;
-                    self.graph.neurons[ret_s + r].external_input =
-                        if lat == phase { RETINA_SPIKE_DRIVE_MV } else { EVAL_ZERO_POINTS };
+                    self.graph.neurons[ret_s + r].external_input = if lat == phase {
+                        let earliness = ((MNIST_STIM_TICKS.saturating_sub(lat)) as f32 / stim_span)
+                            .clamp(EVAL_ZERO_POINTS, CRITIC_PARAM_MAX);
+                        RETINA_DRIVE_MIN_MV + earliness * drive_span
+                    } else {
+                        EVAL_ZERO_POINTS
+                    };
                 }
             }
 
@@ -980,6 +1028,18 @@ impl MnistPipeline {
                     &mut out_class_spikes,
                     &mut out_wave_score,
                 );
+                if track_power {
+                    let mut tick_spikes = 0u32;
+                    for n in &self.graph.neurons {
+                        if n.is_alive == 1 && n.last_spike_tick == tick {
+                            tick_spikes += 1;
+                        }
+                    }
+                    let tx_w = self.graph.estimate_spiking_tx_weight_sum(tick);
+                    let pwr = self.graph.measure_four_term_atp_power(tick_spikes, tx_w);
+                    wave_total_spikes += tick_spikes;
+                    wave_power_sum += pwr.total;
+                }
             }
 
             if phase == feedback_tick && is_training && self.ablation != MnistAblation::StdpOff {
@@ -1136,7 +1196,7 @@ impl MnistPipeline {
         }
         self.rolling_hits.push_back(correct);
 
-        let target_atp = self.graph.neurons[out_s + (label as usize).min(9) * per_class].energy_atp;
+        let target_atp = self.graph.neurons[out_s + (label as usize).min(MNIST_NUM_CLASSES - 1) * per_class].energy_atp;
         let total_l1_spikes = l1_fired_flag.iter().filter(|&&f| f).count() as u32;
         let total_l2_spikes = l2_fired_flag.iter().filter(|&&f| f).count() as u32;
         let total_out_spikes: u32 = out_class_spikes.iter().sum();
@@ -1147,7 +1207,7 @@ impl MnistPipeline {
             0
         };
 
-        TrialResult {
+        let trial = TrialResult {
             predicted,
             target_label: label,
             correct,
@@ -1157,7 +1217,8 @@ impl MnistPipeline {
             out_phase,
             target_atp,
             dopamine_pulse,
-        }
+        };
+        (trial, wave_total_spikes, wave_power_sum)
     }
 
     /// Rolling window accuracy (%) over last 100 images.
@@ -1195,6 +1256,284 @@ impl MnistPipeline {
             (silent as f32 / n) * METRIC_MAX_F32,
             atp_sum / n,
         )
+    }
+
+    /// Evaluates unseen test images under optional perturbation with 4-term physical ATP & rate metering.
+    pub fn evaluate_t10k_with_power(
+        &self,
+        images: &[Vec<f32>],
+        labels: &[u8],
+        pert: MnistPerturbation,
+    ) -> EvalSnapshot {
+        if images.is_empty() || images.len() != labels.len() {
+            return EvalSnapshot::default();
+        }
+        let mut snap = self.clone();
+        let readout_ticks = snap.readout_ticks();
+        let alive_neurons = snap
+            .graph
+            .neurons
+            .iter()
+            .filter(|n| n.is_alive == 1)
+            .count()
+            .max(1);
+        let mut hits = 0usize;
+        let mut silent = 0usize;
+        let mut atp_sum = 0.0f32;
+        let mut total_spikes = 0u64;
+        let mut total_power = 0.0f32;
+
+        for (img, &lbl) in images.iter().zip(labels.iter()) {
+            let xformed = Self::transform_mnist_image(img, pert);
+            let (res, wave_spikes, wave_power) =
+                snap.present_image_inner(&xformed, lbl, false, false, true, |_, _, _, _, _| {});
+            if res.correct {
+                hits += 1;
+            }
+            if res.output_spikes == 0 {
+                silent += 1;
+            }
+            atp_sum += res.target_atp;
+            total_spikes += wave_spikes as u64;
+            total_power += wave_power;
+        }
+
+        let n = images.len() as f32;
+        let total_wave_ticks = n * (readout_ticks as f32);
+        EvalSnapshot {
+            accuracy_pct: (hits as f32 / n) * METRIC_MAX_F32,
+            silent_out_pct: (silent as f32 / n) * METRIC_MAX_F32,
+            mean_target_atp: atp_sum / n,
+            mean_four_term_power_per_tick: total_power / total_wave_ticks,
+            mean_spikes_per_img: (total_spikes as f32) / n,
+            active_firing_frac_per_tick: (total_spikes as f32) / (total_wave_ticks * (alive_neurons as f32)),
+        }
+    }
+
+    /// Applies deterministic visual perturbation (`ContrastInvert` or bilinear `Rotate45`) to a 28x28 image.
+    pub fn transform_mnist_image(image: &[f32], pert: MnistPerturbation) -> Vec<f32> {
+        match pert {
+            MnistPerturbation::None | MnistPerturbation::NeuronLesion10 => image.to_vec(),
+            MnistPerturbation::ContrastInvert => image
+                .iter()
+                .map(|&p| (CRITIC_PARAM_MAX - p).clamp(CRITIC_PARAM_MIN, CRITIC_PARAM_MAX))
+                .collect(),
+            MnistPerturbation::Rotate45 => {
+                if image.len() != MNIST_IMG_PIXELS {
+                    return image.to_vec();
+                }
+                let mut out = vec![EVAL_ZERO_POINTS; MNIST_IMG_PIXELS];
+                let center = ((MNIST_IMG_DIM - 1) as f32) * EPROP_PRE_ELIG_BASE;
+                let rad = PERTURB_ROTATE_45_DEG * DEG_TO_RAD;
+                let cos_a = rad.cos();
+                let sin_a = rad.sin();
+                for y in 0..MNIST_IMG_DIM {
+                    let dy = (y as f32) - center;
+                    for x in 0..MNIST_IMG_DIM {
+                        let dx = (x as f32) - center;
+                        let sx = dx * cos_a + dy * sin_a + center;
+                        let sy = -dx * sin_a + dy * cos_a + center;
+                        if sx >= EVAL_ZERO_POINTS
+                            && sx <= (MNIST_IMG_DIM - 1) as f32
+                            && sy >= EVAL_ZERO_POINTS
+                            && sy <= (MNIST_IMG_DIM - 1) as f32
+                        {
+                            let x0 = sx.floor() as usize;
+                            let y0 = sy.floor() as usize;
+                            let x1 = (x0 + 1).min(MNIST_IMG_DIM - 1);
+                            let y1 = (y0 + 1).min(MNIST_IMG_DIM - 1);
+                            let fx = sx - (x0 as f32);
+                            let fy = sy - (y0 as f32);
+                            let v00 = image[y0 * MNIST_IMG_DIM + x0];
+                            let v10 = image[y0 * MNIST_IMG_DIM + x1];
+                            let v01 = image[y1 * MNIST_IMG_DIM + x0];
+                            let v11 = image[y1 * MNIST_IMG_DIM + x1];
+                            let top = v00 * (CRITIC_PARAM_MAX - fx) + v10 * fx;
+                            let bot = v01 * (CRITIC_PARAM_MAX - fx) + v11 * fx;
+                            out[y * MNIST_IMG_DIM + x] = top * (CRITIC_PARAM_MAX - fy) + bot * fy;
+                        }
+                    }
+                }
+                out
+            }
+        }
+    }
+
+    /// Permanently lesions a deterministic fraction of living hidden neurons (`S1/P1/S2`) mid-stream with zero state reset.
+    pub fn apply_hidden_lesion(&mut self, fraction: f32, seed: u64) -> usize {
+        let mut hidden_ids = Vec::new();
+        for (start, len) in [Some(self.l1_range), self.p1_range, self.l2_range].into_iter().flatten() {
+            let end = (start + len).min(self.graph.neurons.len());
+            for id in start..end {
+                if self.graph.neurons[id].is_alive == 1 {
+                    hidden_ids.push(id);
+                }
+            }
+        }
+        if hidden_ids.is_empty() {
+            return 0;
+        }
+        let target_kill = ((hidden_ids.len() as f32) * fraction.clamp(CRITIC_PARAM_MIN, CRITIC_PARAM_MAX))
+            .round() as usize;
+        let kill_cnt = target_kill.min(hidden_ids.len());
+        let mut rng = StdRng::seed_from_u64(seed);
+        hidden_ids.shuffle(&mut rng);
+
+        for &id in &hidden_ids[..kill_cnt] {
+            let n = &mut self.graph.neurons[id];
+            n.is_alive = 0;
+            n.death_reason = DEATH_REASON_LESION;
+            n.current_voltage = n.resting_voltage;
+            n.energy_atp = EVAL_ZERO_POINTS;
+            n.dead_ticks = 0;
+            n.spike_trace = EVAL_ZERO_POINTS;
+            n.predictive_ticks = 0;
+        }
+        self.graph.sync_total_in_weights();
+        self.graph.rebuild_event_index();
+        kill_cnt
+    }
+
+    /// Promotes tagged spines, runs biophysical NREM sleep ticks + Massey decay + microglia pruning, and tightens quiet thresholds.
+    pub fn run_nrem_sleep_consolidation(&mut self, sleep_ticks: u32) -> NremSleepStats {
+        if self.ablation == MnistAblation::SleepMetaOff {
+            return NremSleepStats::default();
+        }
+
+        let total_before: f32 = self
+            .graph
+            .neurons
+            .iter()
+            .filter(|n| n.is_alive == 1)
+            .map(|n| n.total_in_weight.max(EVAL_ZERO_POINTS))
+            .sum();
+
+        let (out_s, out_n) = self.out_range;
+        let per_class = (out_n / MNIST_NUM_CLASSES).max(1);
+        let out_end = (out_s + out_n).min(self.target_syn_ranges.len());
+        let mut class_trained = [false; MNIST_NUM_CLASSES];
+        for out_id in out_s..out_end {
+            let cls = (out_id - out_s) / per_class;
+            let (s0, s_len) = self.target_syn_ranges[out_id];
+            let mut tagged_cnt = 0usize;
+            let mut live_cnt = 0usize;
+            for idx in s0..(s0 + s_len) {
+                let s = &self.graph.synapses[idx];
+                if s.weight >= SYNAPSE_TOMBSTONE_THRESHOLD {
+                    live_cnt += 1;
+                    let e = (s.energy_budget_q8 as f32) / ENERGY_BUDGET_Q8_SCALE;
+                    if e >= NREM_CONSOLIDATION_TAG_THRESH {
+                        tagged_cnt += 1;
+                    }
+                }
+            }
+            if live_cnt > 0 && (tagged_cnt as f32 / live_cnt as f32) >= NREM_CONSOL_TAGGED_FRAC {
+                class_trained[cls] = true;
+            }
+        }
+        let mut out_trained = vec![false; out_n];
+        for out_id in out_s..out_end {
+            let cls = (out_id - out_s) / per_class;
+            let neuron_consolidated = class_trained[cls];
+            out_trained[out_id - out_s] = neuron_consolidated;
+            let (s0, s_len) = self.target_syn_ranges[out_id];
+            for idx in s0..(s0 + s_len) {
+                let s = &mut self.graph.synapses[idx];
+                if s.weight < SYNAPSE_TOMBSTONE_THRESHOLD {
+                    continue;
+                }
+                let e = (s.energy_budget_q8 as f32) / ENERGY_BUDGET_Q8_SCALE;
+                if neuron_consolidated || e >= NREM_CONSOLIDATION_TAG_THRESH {
+                    let e_next = (e + NREM_CONSOLIDATION_ENERGY_BOOST).min(MNIST_EPROP_MAX_CONSOL_BUDGET);
+                    s.energy_budget_q8 = (e_next * ENERGY_BUDGET_Q8_SCALE).round() as u16;
+                }
+            }
+        }
+
+        let base_env = self.base_environment();
+        let protect_start = out_s;
+        let mut stats = self.graph.run_nrem_sleep_block(
+            self.current_tick,
+            sleep_ticks,
+            base_env,
+            NREM_SLEEP_NOISE_SCALE,
+            MASSEY_TARGET_WEIGHT,
+            NREM_PRUNE_WEIGHT_THRESH,
+            NREM_PRUNE_ENERGY_BUDGET_Q8,
+            |_, s| {
+                let tid = s.target_id as usize;
+                tid < protect_start || !out_trained.get(tid - protect_start).copied().unwrap_or(false)
+            },
+        );
+        self.current_tick += sleep_ticks;
+
+        // Synchronously prune weak background weights inside shared S1/S2 maps without breaking weight sharing.
+        let spans_list = [self.s1_spans.clone(), self.s2_spans.clone()];
+        for spans_opt in spans_list {
+            let Some(spans) = spans_opt else { continue; };
+            let num_maps = spans.starts.len() / spans.num_cols.max(1);
+            for m in 0..num_maps {
+                let row = &spans.starts[m * spans.num_cols..(m + 1) * spans.num_cols];
+                let template_start = row[0];
+                if template_start == usize::MAX || template_start + spans.slot_len > self.graph.synapses.len() {
+                    continue;
+                }
+                let mut live_slots = (0..spans.slot_len)
+                    .filter(|&k| self.graph.synapses[template_start + k].weight >= SYNAPSE_TOMBSTONE_THRESHOLD)
+                    .count();
+                for k in 0..spans.slot_len {
+                    if live_slots <= MIN_SYNAPSES_PER_NEURON {
+                        break;
+                    }
+                    let w = self.graph.synapses[template_start + k].weight;
+                    if w >= SYNAPSE_TOMBSTONE_THRESHOLD && w < NREM_PRUNE_FEATURE_WEIGHT_THRESH {
+                        for &sib_start in row {
+                            if sib_start != usize::MAX && sib_start + k < self.graph.synapses.len() {
+                                let syn = &mut self.graph.synapses[sib_start + k];
+                                syn.weight = SYNAPSE_TOMBSTONE_WEIGHT;
+                                syn.eligibility_q12 = 0;
+                                syn.synaptic_cache_q11 = 0;
+                            }
+                        }
+                        live_slots -= 1;
+                        stats.pruned_synapses += spans.num_cols;
+                    }
+                }
+            }
+        }
+
+        // Bounded post-sleep sensory & cortical excitability tightening trims weak noise spikes while preserving winner drive.
+        let (ret_s, ret_n) = self.retina_range;
+        let ret_end = (ret_s + ret_n).min(self.graph.neurons.len());
+        for n in &mut self.graph.neurons[ret_s..ret_end] {
+            n.threshold_offset = (n.threshold_offset + NREM_POST_SLEEP_RETINA_THETA_MV)
+                .clamp(-MNIST_THETA_CLAMP_MV, NREM_POST_SLEEP_RETINA_THETA_MV);
+        }
+        let s1_end = (self.l1_range.0 + self.l1_range.1).min(self.graph.neurons.len());
+        for n in &mut self.graph.neurons[self.l1_range.0..s1_end] {
+            n.threshold_offset = (n.threshold_offset + NREM_POST_SLEEP_S1_THETA_MV)
+                .clamp(-MNIST_THETA_CLAMP_MV, NREM_POST_SLEEP_S1_THETA_MV);
+        }
+        if let Some((l2_s, l2_n)) = self.l2_range {
+            let l2_end = (l2_s + l2_n).min(self.graph.neurons.len());
+            for n in &mut self.graph.neurons[l2_s..l2_end] {
+                n.threshold_offset = (n.threshold_offset + NREM_POST_SLEEP_THETA_BOOST_MV)
+                    .clamp(-MNIST_THETA_CLAMP_MV, NREM_POST_SLEEP_THETA_CAP_MV);
+            }
+        }
+        self.post_sleep_sparse = true;
+
+        self.graph.sync_total_in_weights();
+        self.graph.rebuild_event_index();
+        stats.total_in_weight_before = total_before;
+        stats.total_in_weight_after = self
+            .graph
+            .neurons
+            .iter()
+            .filter(|n| n.is_alive == 1)
+            .map(|n| n.total_in_weight.max(EVAL_ZERO_POINTS))
+            .sum();
+        stats
     }
 
     fn normalize_neuron_weights(&mut self, tgt_id: usize, target_budget: f32, only_unsupervised: bool, w_max: f32) {
@@ -1349,36 +1688,35 @@ impl MnistPipeline {
     ) {
         let (out_s, out_n) = self.out_range;
         let per_class = (out_n / MNIST_NUM_CLASSES).max(1);
-        let mut class_scores = [0.0f32; MNIST_NUM_CLASSES];
-        let mut max_score = f32::NEG_INFINITY;
+        let mut probs = [EVAL_ZERO_POINTS; MNIST_NUM_CLASSES];
         for cls in 0..MNIST_NUM_CLASSES {
             let base = cls * per_class;
-            class_scores[cls] = out_wave_score[base] - out_wave_score[base + 1];
-            max_score = max_score.max(class_scores[cls]);
-        }
-
-        let mut probs = [0.0f32; MNIST_NUM_CLASSES];
-        let mut exp_sum = 0.0f32;
-        for cls in 0..MNIST_NUM_CLASSES {
-            let e = ((class_scores[cls] - max_score) / MNIST_EPROP_SOFTMAX_TEMP).exp();
-            probs[cls] = e;
-            exp_sum += e;
-        }
-        let inv_sum = if exp_sum > 1e-12 { 1.0 / exp_sum } else { 1.0 / MNIST_NUM_CLASSES as f32 };
-        for p in &mut probs {
-            *p *= inv_sum;
+            let score = out_wave_score[base] - out_wave_score[base + 1];
+            let clamped = (-score / MNIST_EPROP_SIGMOID_TEMP).clamp(-MNIST_THETA_CLAMP_MV, MNIST_THETA_CLAMP_MV);
+            probs[cls] = CRITIC_PARAM_MAX / (CRITIC_PARAM_MAX + clamped.exp());
         }
 
         let neurons_len = self.graph.neurons.len();
         let target_cls = (label as usize).min(MNIST_NUM_CLASSES - 1);
         let denom = readout_ticks.max(1) as f32;
+        let sleep_meta_off = self.ablation == MnistAblation::SleepMetaOff;
         for o in 0..out_n {
             let cls = o / per_class;
-            let polarity = if o % per_class == 0 { 1.0 } else { -1.0 };
-            let third_factor = polarity * (if cls == target_cls { 1.0 } else { 0.0 } - probs[cls]);
-            if third_factor.abs() < 1e-6 {
+            let is_target_cls = cls == target_cls;
+            let polarity = if o % per_class == 0 { CRITIC_PARAM_MAX } else { -CRITIC_PARAM_MAX };
+            let target_indicator = if is_target_cls { CRITIC_PARAM_MAX } else { CRITIC_PARAM_MIN };
+            let pos_scale = if is_target_cls {
+                MNIST_EPROP_SIGMOID_POS_WEIGHT
+            } else {
+                CRITIC_PARAM_MAX
+            };
+            let third_factor = polarity * pos_scale * (target_indicator - probs[cls]);
+            if third_factor.abs() < EPROP_THIRD_FACTOR_EPS {
                 continue;
             }
+            let reconsolidate = !sleep_meta_off
+                && is_target_cls
+                && (CRITIC_PARAM_MAX - probs[cls]) > MALKIN_RECONSOL_SURPRISE_THRESH;
             let out_id = out_s + o;
             let (atp, max_atp) = {
                 let n = &self.graph.neurons[out_id];
@@ -1388,8 +1726,8 @@ impl MnistPipeline {
                 continue;
             }
             let (s_start, s_len) = self.target_syn_ranges[out_id];
-            let mut delta_w_total = 0.0f32;
-            let mut lltp_cost = 0.0f32;
+            let mut delta_w_total = EVAL_ZERO_POINTS;
+            let mut lltp_cost = EVAL_ZERO_POINTS;
             for idx in s_start..(s_start + s_len) {
                 let (src_id, old_w, budget_q8) = {
                     let s = &self.graph.synapses[idx];
@@ -1402,25 +1740,54 @@ impl MnistPipeline {
                 if src.last_spike_tick < wave_start_tick || src.last_spike_tick > wave_readout_end {
                     continue;
                 }
-                let pre_e = 0.5 + 0.5 * ((wave_readout_end - src.last_spike_tick + 1) as f32 / denom);
-                let e_old = (budget_q8 as f32) / ENERGY_BUDGET_Q8_SCALE;
-                let eta_meta = 1.0 / (1.0 + MALKIN_ALPHA_META * (e_old - DEFAULT_ENERGY_BUDGET).max(0.0));
-                let dw = eprop_lr * eta_meta * third_factor * pre_e - MNIST_EPROP_WEIGHT_DECAY * (old_w - w_mid);
+                let pre_e = EPROP_PRE_ELIG_BASE
+                    + EPROP_PRE_ELIG_BASE * ((wave_readout_end - src.last_spike_tick + 1) as f32 / denom);
+                let mut e_old = (budget_q8 as f32) / ENERGY_BUDGET_Q8_SCALE;
+                if reconsolidate && e_old > MNIST_MATURE_ENERGY_BUDGET {
+                    e_old -= MALKIN_RECONSOL_RELAX_RATE * (e_old - MNIST_MATURE_ENERGY_BUDGET);
+                }
+                let eta_meta = if sleep_meta_off {
+                    CRITIC_PARAM_MAX
+                } else {
+                    let excess = (e_old - DEFAULT_ENERGY_BUDGET).max(EVAL_ZERO_POINTS);
+                    let consol_excess = (e_old - MALKIN_CONSOL_THRESHOLD).max(EVAL_ZERO_POINTS);
+                    CRITIC_PARAM_MAX
+                        / (CRITIC_PARAM_MAX
+                            + MALKIN_ALPHA_META * excess
+                            + MALKIN_CONSOL_STIFF_GAIN * consol_excess.powf(MALKIN_CONSOL_STIFF_POWER))
+                };
+                let dw = eprop_lr * eta_meta * third_factor * pre_e
+                    - (MNIST_EPROP_WEIGHT_DECAY * eta_meta) * (old_w - w_mid);
                 let new_w = (old_w + dw).clamp(MIN_SYNAPSE_WEIGHT, out_w_max);
                 let realized_dw = new_w - old_w;
-                if realized_dw.abs() > 0.0 {
+                if realized_dw.abs() > EVAL_ZERO_POINTS {
                     let syn = &mut self.graph.synapses[idx];
                     syn.weight = new_w;
-                    let e_pow = e_old.powf(MALKIN_POWER_EXP)
-                        + MALKIN_REALLOC_GAIN * (realized_dw * realized_dw) / (old_w + MALKIN_WEIGHT_EPS);
-                    let e_new = e_pow.powf(MALKIN_INV_EXP).min(MNIST_EPROP_MAX_META_BUDGET);
-                    syn.energy_budget_q8 = (e_new * ENERGY_BUDGET_Q8_SCALE).round() as u16;
+                    if !sleep_meta_off && is_target_cls {
+                        let e_pow = e_old.powf(MALKIN_POWER_EXP)
+                            + MNIST_EPROP_MALKIN_GAIN * (realized_dw * realized_dw) / (old_w + MALKIN_WEIGHT_EPS);
+                        let cap = if e_old > MALKIN_CONSOL_THRESHOLD {
+                            MNIST_EPROP_MAX_CONSOL_BUDGET
+                        } else {
+                            MNIST_EPROP_MAX_META_BUDGET
+                        };
+                        let e_new = e_pow.powf(MALKIN_INV_EXP).clamp(MNIST_MATURE_ENERGY_BUDGET, cap);
+                        syn.energy_budget_q8 = ((e_new * ENERGY_BUDGET_Q8_SCALE).round() as u16)
+                            .max(MNIST_MATURE_ENERGY_BUDGET_Q8);
+                    } else if reconsolidate {
+                        syn.energy_budget_q8 = ((e_old * ENERGY_BUDGET_Q8_SCALE).round() as u16)
+                            .max(MNIST_MATURE_ENERGY_BUDGET_Q8);
+                    }
                     delta_w_total += realized_dw;
                     lltp_cost += ATP_LLTP_COST_COEFF * realized_dw.abs();
+                } else if reconsolidate {
+                    let syn = &mut self.graph.synapses[idx];
+                    syn.energy_budget_q8 = ((e_old * ENERGY_BUDGET_Q8_SCALE).round() as u16)
+                        .max(MNIST_MATURE_ENERGY_BUDGET_Q8);
                 }
             }
             let n = &mut self.graph.neurons[out_id];
-            n.total_in_weight = (n.total_in_weight + delta_w_total).max(0.0);
+            n.total_in_weight = (n.total_in_weight + delta_w_total).max(EVAL_ZERO_POINTS);
             n.sub_atp(lltp_cost);
         }
     }
@@ -1475,6 +1842,8 @@ impl MnistPipeline {
                 if let Some((s2_s, _)) = self.l2_range {
                     let s2_k = if self.images_seen < MNIST_L2_WARMUP_END_IMAGES {
                         MNIST_3B_S2_WARMUP_KWTA_K
+                    } else if self.post_sleep_sparse {
+                        MNIST_3B_S2_POST_SLEEP_KWTA_K
                     } else {
                         MNIST_3B_S2_KWTA_K
                     };

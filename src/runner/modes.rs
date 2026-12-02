@@ -1309,6 +1309,206 @@ pub async fn run_ui_test(tx: Option<tokio::sync::broadcast::Sender<String>>, sha
     
     Ok(())
 }
+fn mnist_phase_tag(arch: crate::mnist::pipeline::MnistArch, is_inference: bool, images_seen: usize) -> &'static str {
+    if is_inference {
+        return "INFERENCE";
+    }
+    match arch {
+        crate::mnist::pipeline::MnistArch::Stage3A => {
+            if images_seen < MNIST_3A_L1_WARMUP_IMAGES { "WARMUP-L1" } else { "LEARN-L3" }
+        }
+        crate::mnist::pipeline::MnistArch::Stage3B { .. } => {
+            if images_seen < MNIST_L1_WARMUP_IMAGES {
+                "WARMUP-S1"
+            } else if images_seen < MNIST_L2_WARMUP_END_IMAGES {
+                "WARMUP-S2"
+            } else {
+                "LEARN-L3"
+            }
+        }
+    }
+}
+
+struct PopHealthSummary {
+    total: usize,
+    alive: usize,
+    dead: usize,
+    low_atp: usize,
+    non_finite_v: usize,
+    min_atp: f32,
+    mean_atp: f32,
+    max_atp: f32,
+    mean_abs_theta: f32,
+}
+
+fn summarize_neurons<'a>(iter: impl Iterator<Item = &'a crate::engine::ffi::BaseNeuron>) -> PopHealthSummary {
+    let mut total = 0usize;
+    let mut alive = 0usize;
+    let mut low_atp = 0usize;
+    let mut non_finite_v = 0usize;
+    let mut min_atp = f32::INFINITY;
+    let mut max_atp = f32::NEG_INFINITY;
+    let mut sum_atp = 0.0f32;
+    let mut sum_abs_theta = 0.0f32;
+
+    for n in iter {
+        total += 1;
+        if !n.current_voltage.is_finite() || !n.energy_atp.is_finite() {
+            non_finite_v += 1;
+        }
+        if n.is_alive == 1 {
+            alive += 1;
+            let atp = n.energy_atp;
+            min_atp = min_atp.min(atp);
+            max_atp = max_atp.max(atp);
+            sum_atp += atp;
+            if atp < ATP_STRESS_THRESHOLD {
+                low_atp += 1;
+            }
+            sum_abs_theta += n.threshold_offset.abs();
+        }
+    }
+
+    let denom = alive.max(1) as f32;
+    PopHealthSummary {
+        total,
+        alive,
+        dead: total.saturating_sub(alive),
+        low_atp,
+        non_finite_v,
+        min_atp: if alive > 0 { min_atp } else { EVAL_ZERO_POINTS },
+        mean_atp: if alive > 0 { sum_atp / denom } else { EVAL_ZERO_POINTS },
+        max_atp: if alive > 0 { max_atp } else { EVAL_ZERO_POINTS },
+        mean_abs_theta: if alive > 0 { sum_abs_theta / denom } else { EVAL_ZERO_POINTS },
+    }
+}
+
+fn print_pop_health(label: &str, s: &PopHealthSummary) {
+    println!(
+        "  {:<12}: alive {:>4}/{:<4} | ATP min/mean/max {:>5.1}/{:>5.1}/{:>5.1} | low_atp(<{:.0})={:<3} | dead={:<3} | mean|dTheta|={:.2} mV",
+        label,
+        s.alive,
+        s.total,
+        s.min_atp,
+        s.mean_atp,
+        s.max_atp,
+        ATP_STRESS_THRESHOLD,
+        s.low_atp,
+        s.dead,
+        s.mean_abs_theta
+    );
+}
+
+fn print_mnist_metabolic_and_glitch_audit(
+    pipeline: &crate::mnist::pipeline::MnistPipeline,
+    silent_pct: f32,
+    min_class_recall: Option<f32>,
+) {
+    let graph = &pipeline.graph;
+    let n_len = graph.neurons.len();
+    let slice_pop = |(start, len): (usize, usize)| {
+        let end = (start + len).min(n_len);
+        summarize_neurons(graph.neurons[start..end].iter())
+    };
+
+    let ret_pop = slice_pop(pipeline.retina_range());
+    let l1_pop = slice_pop(pipeline.l1_range());
+    let p1_pop = pipeline.p1_range().map(slice_pop);
+    let l2_pop = pipeline.l2_range().map(slice_pop);
+    let inh_pop = summarize_neurons(
+        graph.neurons.iter().filter(|n| n.type_ == NeuronType::Interneuron as u8),
+    );
+    let (out_s, out_n) = pipeline.output_range();
+    let out_pop = slice_pop((out_s, out_n));
+
+    let all_pop = summarize_neurons(graph.neurons.iter());
+    let non_finite_w = graph.synapses.iter().filter(|s| !s.weight.is_finite()).count();
+    let base_power = graph.measure_four_term_atp_power(0, EVAL_ZERO_POINTS);
+
+    let out_end = out_s + out_n;
+    let mut e_min = f32::INFINITY;
+    let mut e_max = f32::NEG_INFINITY;
+    let mut e_sum = 0.0f32;
+    let mut out_live_syn = 0usize;
+    let mut out_tagged_syn = 0usize;
+    for s in &graph.synapses {
+        let tid = s.target_id as usize;
+        if tid >= out_s && tid < out_end && s.weight >= SYNAPSE_TOMBSTONE_THRESHOLD && s.weight.is_finite() {
+            let e = (s.energy_budget_q8 as f32) / ENERGY_BUDGET_Q8_SCALE;
+            e_min = e_min.min(e);
+            e_max = e_max.max(e);
+            e_sum += e;
+            out_live_syn += 1;
+            if e >= NREM_CONSOLIDATION_TAG_THRESH {
+                out_tagged_syn += 1;
+            }
+        }
+    }
+    let e_mean = if out_live_syn > 0 { e_sum / out_live_syn as f32 } else { EVAL_ZERO_POINTS };
+    let tagged_pct = if out_live_syn > 0 {
+        (out_tagged_syn as f32 / out_live_syn as f32) * PERCENT_SCALE_F32
+    } else {
+        EVAL_ZERO_POINTS
+    };
+
+    println!("\n=== METABOLIC, PLASTICITY & GLITCH AUDIT ===");
+    print_pop_health("Retina", &ret_pop);
+    print_pop_health("L1 / S1", &l1_pop);
+    if let Some(ref p1) = p1_pop {
+        print_pop_health("P1 Pool", p1);
+    }
+    if let Some(ref l2) = l2_pop {
+        print_pop_health("L2 / S2", l2);
+    }
+    if inh_pop.total > 0 {
+        print_pop_health("Interneuron", &inh_pop);
+    }
+    print_pop_health("Output L3", &out_pop);
+
+    println!(
+        "  Resting 4-Term Power: {:.2} ATP/tick (basal={:.2}, weight_maint={:.2})",
+        base_power.total, base_power.basal, base_power.maintenance
+    );
+    println!(
+        "  Output L3 Malkin E_ij (live={}): min={:.3}, mean={:.3}, max={:.3}, tagged(>={:.2})={:.1}%",
+        out_live_syn,
+        if out_live_syn > 0 { e_min } else { EVAL_ZERO_POINTS },
+        e_mean,
+        if out_live_syn > 0 { e_max } else { EVAL_ZERO_POINTS },
+        NREM_CONSOLIDATION_TAG_THRESH,
+        tagged_pct
+    );
+
+    println!(
+        "  [{}] Vitality     : dead={}, low_atp(<{:.0})={}",
+        if all_pop.dead == 0 && all_pop.low_atp == 0 { "OK" } else { "WARN" },
+        all_pop.dead,
+        ATP_STRESS_THRESHOLD,
+        all_pop.low_atp
+    );
+    println!(
+        "  [{}] Numerics     : non_finite_neurons={}, non_finite_weights={}",
+        if all_pop.non_finite_v == 0 && non_finite_w == 0 { "OK" } else { "WARN" },
+        all_pop.non_finite_v,
+        non_finite_w
+    );
+    println!(
+        "  [{}] Output Resp. : SilentOut={:.1}% (warn >= {:.1}%)",
+        if silent_pct < DIAG_SILENT_OUT_WARN_PCT { "OK" } else { "WARN" },
+        silent_pct,
+        DIAG_SILENT_OUT_WARN_PCT
+    );
+    if let Some(min_r) = min_class_recall {
+        println!(
+            "  [{}] Class Balance: min_class_recall={:.1}% (warn < {:.1}%)",
+            if min_r >= DIAG_MIN_CLASS_RECALL_WARN_PCT { "OK" } else { "WARN" },
+            min_r,
+            DIAG_MIN_CLASS_RECALL_WARN_PCT
+        );
+    }
+    println!("=============================================");
+}
+
 pub async fn run_mnist_mode(
     total_ticks: u32,
     tx: Option<tokio::sync::broadcast::Sender<String>>,
@@ -1356,6 +1556,10 @@ pub async fn run_mnist_mode(
     let mut silent_out_waves = 0usize;
     let mut fewshot_acc: Option<f32> = None;
     let mut last_syn_count = pipeline.graph.synapses.len();
+    let mut block_stats: Vec<(usize, usize, usize, usize)> = Vec::new();
+    let mut cur_block_start = 0usize;
+    let mut cur_block_hits = 0usize;
+    let mut cur_block_cnt = 0usize;
 
     for idx in 0..stream_len {
         let (image, label) = if is_inference {
@@ -1365,10 +1569,11 @@ pub async fn run_mnist_mode(
             (&dataset.train.images[wrap], dataset.train.labels[wrap])
         };
 
+        let phase_before = mnist_phase_tag(arch, is_inference, idx);
         let res = pipeline.present_image(image, label, !is_inference, use_ui, |graph, env, tick, spikes, preds| {
             if use_ui {
                 let syn_count = graph.synapses.len();
-                let send_syns = idx % 50 == 0 || syn_count != last_syn_count;
+                let send_syns = idx % DIAG_UI_SYNAPSE_SYNC_IMAGES == 0 || syn_count != last_syn_count;
                 last_syn_count = syn_count;
                 if let Some(tx_chan) = tx.as_ref() {
                     broadcast_tick_update(
@@ -1390,7 +1595,9 @@ pub async fn run_mnist_mode(
         }
         if res.correct {
             total_correct += 1;
+            cur_block_hits += 1;
         }
+        cur_block_cnt += 1;
         total_l1_spikes += res.l1_spikes as u64;
         total_l2_spikes += res.l2_spikes as u64;
         total_out_spikes += res.output_spikes as u64;
@@ -1402,10 +1609,13 @@ pub async fn run_mnist_mode(
             silent_out_waves += 1;
         }
         let rolling = pipeline.rolling_accuracy();
-        if idx < 200 || (idx + 1) % 100 == 0 || idx + 1 == stream_len {
+        if idx < DIAG_PROGRESS_DETAILED_LIMIT
+            || (idx + 1) % DIAG_PROGRESS_STEP_IMAGES == 0
+            || idx + 1 == stream_len
+        {
             println!(
                 "[{:<9}] Image: #{:<5} | Label: {} | Guess: {} | Correct: {:>5} | Acc (100): {:>5.1}% | Target ATP: {:.1}",
-                if is_inference { "INFERENCE" } else { "TRAINING" },
+                phase_before,
                 idx,
                 res.target_label,
                 res.predicted,
@@ -1413,6 +1623,18 @@ pub async fn run_mnist_mode(
                 rolling,
                 res.target_atp
             );
+        }
+
+        let phase_after = mnist_phase_tag(arch, is_inference, idx + 1);
+        if !is_inference && idx + 1 < stream_len && phase_after != phase_before {
+            println!("[PHASE TRANSITION] Image #{}: {} -> {}", idx + 1, phase_before, phase_after);
+        }
+
+        if cur_block_cnt >= DIAG_LEARNING_BLOCK_IMAGES || idx + 1 == stream_len {
+            block_stats.push((cur_block_start, idx, cur_block_hits, cur_block_cnt));
+            cur_block_start = idx + 1;
+            cur_block_hits = 0;
+            cur_block_cnt = 0;
         }
 
         if !is_inference && idx + 1 == MNIST_FEWSHOT_SPLIT_IMAGES && stream_len > MNIST_FEWSHOT_SPLIT_IMAGES {
@@ -1437,6 +1659,13 @@ pub async fn run_mnist_mode(
     };
     println!("\n=======================================================");
     println!("🎯 FINAL SESSION ACCURACY: {:.2}% ({} / {} correct)", train_pct, total_correct, stream_len);
+    let curve_parts: Vec<String> = block_stats
+        .iter()
+        .map(|&(s, e, hits, cnt)| {
+            format!("{}-{}:{:.1}%", s, e, (hits as f32 / cnt.max(1) as f32) * PERCENT_SCALE_F32)
+        })
+        .collect();
+    println!("📈 LEARNING CURVE ({}-img blocks): {}", DIAG_LEARNING_BLOCK_IMAGES, curve_parts.join(" | "));
     println!(
         "📡 SPIKE TELEMETRY (mean/img): L1/S1={:.2}, L2/S2={:.2}, Out={:.2}, MeanOutPhase={:.2}, SilentOut={:.1}%",
         total_l1_spikes as f32 * inv_n,
@@ -1448,7 +1677,9 @@ pub async fn run_mnist_mode(
     if let Some(fs) = fewshot_acc {
         println!("📊 20%-DATA UNSEEN CHECKPOINT: {:.2}%", fs);
     }
-    if !is_inference && stream_len >= 500 {
+
+    let mut min_class_recall: Option<f32> = None;
+    if !is_inference && stream_len >= DIAG_MIN_TEST_EVAL_IMAGES {
         let test_eval_count = if stream_len >= MNIST_FULL_EVAL_MIN_IMAGES {
             dataset.test.images.len()
         } else {
@@ -1456,11 +1687,17 @@ pub async fn run_mnist_mode(
         };
         let mut test_hits = 0usize;
         let mut guess_hist = [0usize; MNIST_NUM_CLASSES];
+        let mut class_hits = [0usize; MNIST_NUM_CLASSES];
+        let mut class_total = [0usize; MNIST_NUM_CLASSES];
         for (ti, t_img) in dataset.test.images.iter().take(test_eval_count).enumerate() {
-            let res = pipeline.present_image(t_img, dataset.test.labels[ti], false, false, |_, _, _, _, _| {});
+            let lbl = dataset.test.labels[ti];
+            let lbl_idx = (lbl as usize).min(MNIST_NUM_CLASSES - 1);
+            let res = pipeline.present_image(t_img, lbl, false, false, |_, _, _, _, _| {});
             guess_hist[(res.predicted as usize).min(MNIST_NUM_CLASSES - 1)] += 1;
+            class_total[lbl_idx] += 1;
             if res.correct {
                 test_hits += 1;
+                class_hits[lbl_idx] += 1;
             }
         }
         let unseen_pct = (test_hits as f32 / test_eval_count as f32) * METRIC_MAX_F32;
@@ -1468,10 +1705,35 @@ pub async fn run_mnist_mode(
             "🧪 UNSEEN t10k TEST ACCURACY: {:.2}% ({} / {} correct)",
             unseen_pct, test_hits, test_eval_count
         );
+        let mut recall_strs = Vec::with_capacity(MNIST_NUM_CLASSES);
+        let mut min_r = f32::INFINITY;
+        let mut max_r = f32::NEG_INFINITY;
+        for c in 0..MNIST_NUM_CLASSES {
+            let r = if class_total[c] > 0 {
+                (class_hits[c] as f32 / class_total[c] as f32) * PERCENT_SCALE_F32
+            } else {
+                EVAL_ZERO_POINTS
+            };
+            if class_total[c] > 0 {
+                min_r = min_r.min(r);
+                max_r = max_r.max(r);
+            }
+            recall_strs.push(format!("{}:{:.1}%", c, r));
+        }
+        if min_r.is_finite() {
+            min_class_recall = Some(min_r);
+            println!(
+                "📊 PER-CLASS RECALL [0..9]: {} (min={:.1}%, max={:.1}%)",
+                recall_strs.join(" "),
+                min_r,
+                max_r
+            );
+        }
         println!("📊 TEST GUESS HISTOGRAM [0..9]: {:?}", guess_hist);
     }
-    println!("=======================================================\n");
+    println!("=======================================================");
 
+    print_mnist_metabolic_and_glitch_audit(&pipeline, silent_pct, min_class_recall);
     pipeline.graph.print_synaptic_diagnostics();
     Ok(())
 }
