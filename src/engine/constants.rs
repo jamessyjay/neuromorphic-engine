@@ -1149,3 +1149,57 @@ pub const DIAG_LEN_BIN_2: f32 = 20.0;
 pub const DIAG_LEN_BIN_3: f32 = 40.0;
 /// Upper spatial length bound (units) for bin 4 in wiring distribution (40-80)
 pub const DIAG_LEN_BIN_4: f32 = 80.0;
+
+// --- Legacy Nursery & Cortical Benchmark Topology Constants ---
+/// STDP learning rate multiplier during legacy startup nursery window
+pub const NURSERY_STDP_LR: f32 = 0.2;
+/// Baseline STDP learning rate after legacy startup nursery window ends
+pub const POST_NURSERY_STDP_LR: f32 = 0.1;
+/// Baseline STDP learning rate for headless cortical benchmark mode
+pub const BENCH_STDP_LR: f32 = 0.01;
+/// Baseline thermal noise multiplier for cortical benchmark mode
+pub const BENCH_THERMAL_NOISE_SCALE: f32 = 1.0;
+/// Number of cortical columns per grid row in 10-column benchmark layout
+pub const BENCH_COL_GRID_COLS: usize = 5;
+/// X-axis pitch separating neighboring cortical columns in benchmark world space
+pub const BENCH_COL_SPACING_X: f32 = 12_000.0;
+/// Y-axis pitch separating neighboring cortical column rows in benchmark world space
+pub const BENCH_COL_SPACING_Y: f32 = 20_000.0;
+/// Spatial coordinate offset anchoring column 0 away from origin boundary
+pub const BENCH_COL_ORIGIN_OFFSET: f32 = 10_000.0;
+/// Normalization scale (1,000 neurons/column) mapping intra-column layer proportions
+pub const BENCH_PROPORTION_SCALE: f32 = 1_000.0;
+/// Upper normalized index bound for Layer 6 neurons per cortical column (30%)
+pub const BENCH_L6_PROP_MAX: usize = 300;
+/// Upper normalized index bound for Layer 5 neurons per cortical column (20%)
+pub const BENCH_L5_PROP_MAX: usize = 500;
+/// Upper normalized index bound for Layer 4 neurons per cortical column (20%)
+pub const BENCH_L4_PROP_MAX: usize = 700;
+/// Upper normalized index bound for Layer 2/3 neurons per cortical column (25%)
+pub const BENCH_L23_PROP_MAX: usize = 950;
+/// Number of neurons grouped into each vertical minicolumn
+pub const BENCH_NEURONS_PER_MINICOLUMN: usize = 20;
+/// Half-width spatial scatter around column center in benchmark topology (u16 units)
+pub const BENCH_LOCAL_SCATTER_SPAN: f32 = 3_000.0;
+/// Connection probability within the same cortical minicolumn
+pub const BENCH_PROB_MINICOLUMN: f64 = 0.90;
+/// Connection probability across adjacent cortical layers within a column
+pub const BENCH_PROB_INTRA_COL_ADJ: f64 = 0.80;
+/// Background intra-column connection probability across non-adjacent layers
+pub const BENCH_PROB_INTRA_COL_SPARSE: f64 = 0.10;
+/// Horizontal connection probability across different columns in Layer 2/3
+pub const BENCH_PROB_L23_HORIZONTAL: f64 = 0.05;
+/// Ultra-sparse long-range inter-column connection probability
+pub const BENCH_PROB_LONG_RANGE: f64 = 0.01;
+/// Lower clamp on random initial synaptic weights in cortical benchmark generator
+pub const BENCH_INIT_WEIGHT_MIN: f32 = 0.5;
+/// Upper clamp on random initial synaptic weights in cortical benchmark generator
+pub const BENCH_INIT_WEIGHT_MAX: f32 = 10.0;
+/// Fraction of neurons pre-seeded to depolarized voltage at benchmark startup
+pub const BENCH_PRESEED_PROB: f64 = 0.1;
+/// Minimum outgoing connections guaranteed per neuron during orphan wiring pass
+pub const BENCH_MIN_OUTGOING_SYNAPSES: usize = 3;
+/// Distance-sort penalty deprioritizing out-of-layer orphan wiring targets
+pub const BENCH_LAYER_MISMATCH_PENALTY: f32 = 100_000_000.0;
+/// Default initial synaptic weight assigned by orphan-prevention rescue pass
+pub const BENCH_ORPHAN_SYNAPSE_WEIGHT: f32 = 2.5;

@@ -133,17 +133,17 @@ pub fn broadcast_tick_update(
 }
 // Helper: Apply Nursery Protection
 pub fn apply_nursery_protection(graph: &mut NetworkGraph, current_env: &mut Environment, tick: u32) {
-    if tick < crate::engine::constants::NURSERY_PROTECTION_TICKS {
+    if tick < NURSERY_PROTECTION_TICKS {
         for n in &mut graph.neurons {
-            if n.energy_atp < crate::engine::constants::NURSERY_MIN_ATP {
-                n.energy_atp = crate::engine::constants::NURSERY_MIN_ATP;
+            if n.energy_atp < NURSERY_MIN_ATP {
+                n.energy_atp = NURSERY_MIN_ATP;
             }
         }
         // Boost STDP Learning Rate during Nursery phase to solidify connections before pruning
-        current_env.stdp_learning_rate = 0.2; 
+        current_env.stdp_learning_rate = NURSERY_STDP_LR;
     } else {
         // Revert to baseline learning rate after Nursery
-        current_env.stdp_learning_rate = 0.1;
+        current_env.stdp_learning_rate = POST_NURSERY_STDP_LR;
     }
 }
 // Helper: Update Environment (Dynamic Homeostasis)
@@ -154,12 +154,12 @@ pub fn update_environment(
     tick: u32,
     elapsed_ms: f32,
 ) -> Environment {
-    if use_dynamic_homeostasis && tick > crate::engine::constants::NURSERY_PROTECTION_TICKS {
+    if use_dynamic_homeostasis && tick > NURSERY_PROTECTION_TICKS {
         regulator.update_and_get(elapsed_ms, tick, current_env)
     } else {
         let mut new_env = *current_env;
-        new_env.global_oxygen_level = 1.0;
-        new_env.global_glucose_level = 1.0;
+        new_env.global_oxygen_level = DEFAULT_OXYGEN;
+        new_env.global_glucose_level = DEFAULT_GLUCOSE;
         new_env
     }
 }
@@ -177,45 +177,39 @@ pub fn finalize_and_save_snapshot(
 }
 pub fn setup_benchmark(neurons_count: usize, synapses_count: usize) -> NetworkGraph {
     let mut graph = NetworkGraph::new();
-            let mut rng = rand::rng();
+    let mut rng = rand::rng();
     println!("Generating Benchmark Network (Cortical Columns v0.5.2): {} neurons, {} synapses...", neurons_count, synapses_count);
-    let columns = 10;
-    // We strictly use 1000 per col to fit the mathematical requirements of v0.5.2.
-    // If the user requests exactly 1000 neurons, we assume they mean 10 columns of 100, but the spec says "1000 neurons per column".
-    // We will distribute the `neurons_count` evenly if it's not 10000, but let's stick to the spec's proportions.
+    let columns = COLUMNS_COUNT as usize;
     let neurons_per_col = neurons_count / columns;
     for col_id in 0..columns {
-        let center_x = ((col_id % 5) as f32) * 12000.0 + 10000.0;
-        let center_y = ((col_id / 5) as f32) * 20000.0 + 10000.0;
+        let center_x = ((col_id % BENCH_COL_GRID_COLS) as f32) * BENCH_COL_SPACING_X + BENCH_COL_ORIGIN_OFFSET;
+        let center_y = ((col_id / BENCH_COL_GRID_COLS) as f32) * BENCH_COL_SPACING_Y + BENCH_COL_ORIGIN_OFFSET;
         for i in 0..neurons_per_col {
-            // Distribute proportionally to 1000
-            // We'll normalize 'i' to a 0..1000 scale so the proportions hold even if neurons_per_col is smaller.
-            let proportion_idx = (i as f32 / neurons_per_col as f32 * 1000.0) as usize;
-            let (n_type, layer_id, z_min, z_max) = if proportion_idx < 300 {
-                (crate::engine::ffi::NeuronType::Pyramidal, 6, 0.0, 10000.0)
-            } else if proportion_idx < 500 {
-                (crate::engine::ffi::NeuronType::Purkinje, 5, 10001.0, 25000.0)
-            } else if proportion_idx < 700 {
-                (crate::engine::ffi::NeuronType::Photoreceptor, 4, 25001.0, 40000.0)
-            } else if proportion_idx < 950 {
-                (crate::engine::ffi::NeuronType::Pyramidal, 2, 40001.0, 60000.0)
+            let proportion_idx = (i as f32 / neurons_per_col as f32 * BENCH_PROPORTION_SCALE) as usize;
+            let (n_type, layer_id, z_min, z_max) = if proportion_idx < BENCH_L6_PROP_MAX {
+                (NeuronType::Pyramidal, 6, LAYER_6_Z_MIN as f32, LAYER_6_Z_MAX as f32)
+            } else if proportion_idx < BENCH_L5_PROP_MAX {
+                (NeuronType::Purkinje, 5, LAYER_5_Z_MIN as f32, LAYER_5_Z_MAX as f32)
+            } else if proportion_idx < BENCH_L4_PROP_MAX {
+                (NeuronType::Photoreceptor, 4, LAYER_4_Z_MIN as f32, LAYER_4_Z_MAX as f32)
+            } else if proportion_idx < BENCH_L23_PROP_MAX {
+                (NeuronType::Pyramidal, 2, LAYER_2_3_Z_MIN as f32, LAYER_2_3_Z_MAX as f32)
             } else {
-                (crate::engine::ffi::NeuronType::Interneuron, 1, 60001.0, 65535.0)
+                (NeuronType::Interneuron, 1, LAYER_1_Z_MIN as f32, LAYER_1_Z_MAX as f32)
             };
             let _id = graph.add_neuron(n_type);
             let n_id = {
                 let n = graph.neurons.last_mut().unwrap();
                 n.column_id = col_id as u16;
                 n.layer_id = layer_id as u8;
-                n.minicolumn_id = (i / 20) as u8;
-                // Local scatter
-                let dx = (rand::RngExt::random::<f32>(&mut rng) * 2.0 - 1.0) * 3000.0;
-                let dy = (rand::RngExt::random::<f32>(&mut rng) * 2.0 - 1.0) * 3000.0;
-                
-                n.x = (center_x + dx).clamp(0.0, 65535.0) as u16;
-                n.y = (center_y + dy).clamp(0.0, 65535.0) as u16;
+                n.minicolumn_id = (i / BENCH_NEURONS_PER_MINICOLUMN) as u8;
+                let dx = (rand::RngExt::random::<f32>(&mut rng) * 2.0 - 1.0) * BENCH_LOCAL_SCATTER_SPAN;
+                let dy = (rand::RngExt::random::<f32>(&mut rng) * 2.0 - 1.0) * BENCH_LOCAL_SCATTER_SPAN;
+
+                n.x = (center_x + dx).clamp(0.0, MAX_U16_AS_F32) as u16;
+                n.y = (center_y + dy).clamp(0.0, MAX_U16_AS_F32) as u16;
                 n.z = rand::RngExt::random_range(&mut rng, z_min..=z_max) as u16;
-                
+
                 n.id
             };
             graph.grow_dendritic_tree(n_id);
@@ -228,48 +222,46 @@ pub fn setup_benchmark(neurons_count: usize, synapses_count: usize) -> NetworkGr
         if source_idx == target_idx { continue; }
         let n_source = &graph.neurons[source_idx];
         let n_target = &graph.neurons[target_idx];
-        // Rules of connectivity v0.5
         let mut prob;
         let mut target_distal = false;
         if n_source.column_id == n_target.column_id {
             if n_source.minicolumn_id == n_target.minicolumn_id {
-                prob = 0.90; // Minicolumnar vertical stitch
+                prob = BENCH_PROB_MINICOLUMN;
             } else {
                 let layer_diff = (n_source.layer_id as i32 - n_target.layer_id as i32).abs();
                 if layer_diff == 1 || layer_diff == 2 {
-                    prob = 0.80; // Vertical intra-columnar connections
+                    prob = BENCH_PROB_INTRA_COL_ADJ;
                 } else {
-                    prob = 0.10; // Sparse random inside column
+                    prob = BENCH_PROB_INTRA_COL_SPARSE;
                 }
             }
         } else if n_source.layer_id == 2 && n_target.layer_id == 2 {
-            prob = 0.05; // Horizontal L2/3 voting
-            target_distal = true; // Voting targets distal dendrites
+            prob = BENCH_PROB_L23_HORIZONTAL;
+            target_distal = true;
         } else {
-            prob = 0.01; // Ultra sparse random long-range
-            target_distal = true; // Long-range context targets distal
+            prob = BENCH_PROB_LONG_RANGE;
+            target_distal = true;
         }
-        // Ban: L6 cannot directly fire to L5
         if n_source.layer_id == 6 && n_target.layer_id == 5 {
             prob = 0.0;
         }
-        if rand::RngExt::random_bool(&mut rng, prob as f64) {
-            let base_weight = crate::runner::modes::get_gaussian(&mut rng, DEFAULT_WEIGHT * BASE_WEIGHT_MODIFIER, WEIGHT_SIGMA).max(0.5).min(10.0);
+        if rand::RngExt::random_bool(&mut rng, prob) {
+            let weight = get_gaussian(&mut rng, DEFAULT_WEIGHT * BASE_WEIGHT_MODIFIER, WEIGHT_SIGMA)
+                .clamp(BENCH_INIT_WEIGHT_MIN, BENCH_INIT_WEIGHT_MAX);
             let is_inhib = n_source.type_ == NeuronType::Interneuron as u8;
-            let weight = base_weight;
             let is_myelin = rand::RngExt::random_bool(&mut rng, MYELIN_PROB);
-            
+
             let branch_id = if target_distal {
-                rand::RngExt::random_range(&mut rng, 4..12) // Distal branches (4-11)
+                rand::RngExt::random_range(&mut rng, PROXIMAL_BRANCH_COUNT..(BASAL_BRANCH_MAX_ID + 1))
             } else {
-                rand::RngExt::random_range(&mut rng, 0..4)  // Proximal branches (0-3)
+                rand::RngExt::random_range(&mut rng, 0..PROXIMAL_BRANCH_COUNT)
             };
             graph.connect(source_idx as u32, target_idx as u32, weight, branch_id, is_inhib, is_myelin);
             actual_synapses += 1;
         }
     }
     for n in &mut graph.neurons {
-        if rand::RngExt::random_bool(&mut rng, 0.1) {
+        if rand::RngExt::random_bool(&mut rng, BENCH_PRESEED_PROB) {
             n.current_voltage = PRE_SEED_VOLTAGE;
         }
         n.energy_atp = n.max_atp;
@@ -284,11 +276,10 @@ pub fn setup_benchmark(neurons_count: usize, synapses_count: usize) -> NetworkGr
             5 => assert!(n.z >= LAYER_5_Z_MIN && n.z <= LAYER_5_Z_MAX, "L5 Z mismatch"),
             4 => assert!(n.z >= LAYER_4_Z_MIN && n.z <= LAYER_4_Z_MAX, "L4 Z mismatch"),
             2 => assert!(n.z >= LAYER_2_3_Z_MIN && n.z <= LAYER_2_3_Z_MAX, "L2/3 Z mismatch"),
-            1 => assert!(n.z >= 60001, "L1 Z mismatch"), // Note: n.z is u16, so it is inherently <= 65535
+            1 => assert!(n.z >= LAYER_1_Z_MIN, "L1 Z mismatch"),
             _ => panic!("Unknown layer ID {}", n.layer_id),
         }
     }
-    // Force memory coalescing after generation
     graph.optimize_memory_layout();
     // 1. Elimination of Orphans
     let mut outgoing_synapses: Vec<Vec<u32>> = vec![Vec::new(); graph.neurons.len()];
@@ -299,7 +290,7 @@ pub fn setup_benchmark(neurons_count: usize, synapses_count: usize) -> NetworkGr
     for i in 0..graph.neurons.len() {
         let n_layer = graph.neurons[i].layer_id;
         let mut has_l4_to_l23 = false;
-        
+
         if n_layer == 4 {
             for &t_id in &outgoing_synapses[i] {
                 if graph.neurons[t_id as usize].layer_id == 2 {
@@ -308,7 +299,7 @@ pub fn setup_benchmark(neurons_count: usize, synapses_count: usize) -> NetworkGr
                 }
             }
         }
-        
+
         let target_layer = match n_layer {
             6 => 4,
             5 => 6,
@@ -317,64 +308,59 @@ pub fn setup_benchmark(neurons_count: usize, synapses_count: usize) -> NetworkGr
             1 => 2,
             _ => 2,
         };
-        
+
         let mut needed = 0;
-        if outgoing_synapses[i].len() < 3 {
-            needed = 3 - outgoing_synapses[i].len();
+        if outgoing_synapses[i].len() < BENCH_MIN_OUTGOING_SYNAPSES {
+            needed = BENCH_MIN_OUTGOING_SYNAPSES - outgoing_synapses[i].len();
         }
         if n_layer == 4 && !has_l4_to_l23 {
             needed = needed.max(1);
         }
-        
+
         if needed > 0 {
             let n_col = graph.neurons[i].column_id;
             let nx = graph.neurons[i].x as f32;
             let ny = graph.neurons[i].y as f32;
             let nz = graph.neurons[i].z as f32;
-            
+
             let mut candidates = Vec::new();
             for j in 0..graph.neurons.len() {
                 if i == j { continue; }
-                if outgoing_synapses[i].contains(&(j as u32)) { continue; } // Don't duplicate synapses
+                if outgoing_synapses[i].contains(&(j as u32)) { continue; }
                 let cand = &graph.neurons[j];
-                // Try strictly target layer first, but fallback to any layer in the same column if not enough
                 if cand.column_id == n_col {
                     let dx = cand.x as f32 - nx;
                     let dy = cand.y as f32 - ny;
                     let dz = cand.z as f32 - nz;
-                    let dist = dx*dx + dy*dy + dz*dz;
-                    let layer_match_bonus = if cand.layer_id == target_layer { 0.0 } else { 100000000.0 };
+                    let dist = dx * dx + dy * dy + dz * dz;
+                    let layer_match_bonus = if cand.layer_id == target_layer { 0.0 } else { BENCH_LAYER_MISMATCH_PENALTY };
                     candidates.push((j, dist + layer_match_bonus, cand.layer_id));
                 }
             }
-            
+
             candidates.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-            
+
             let mut added = 0;
-            for k in 0..candidates.len() {
+            for cand in &candidates {
                 if added >= needed { break; }
-                let target_id = candidates[k].0 as u32;
-                
-                // Extra safety: Enforce L6->L5 ban even during orphan saving
-                if graph.neurons[i].layer_id == 6 && graph.neurons[candidates[k].0].layer_id == 5 {
+                let target_id = cand.0 as u32;
+
+                if graph.neurons[i].layer_id == 6 && graph.neurons[cand.0].layer_id == 5 {
                     continue;
                 }
-                // Add to outgoing_synapses to prevent next checks from reusing it if logic changes
-                outgoing_synapses[i].push(target_id); 
-                
-                let is_inhib = graph.neurons[i].type_ == crate::engine::ffi::NeuronType::Interneuron as u8;
-                let w = 2.5;
-                new_synapses.push((i as u32, target_id, w, is_inhib));
+                outgoing_synapses[i].push(target_id);
+
+                let is_inhib = graph.neurons[i].type_ == NeuronType::Interneuron as u8;
+                new_synapses.push((i as u32, target_id, BENCH_ORPHAN_SYNAPSE_WEIGHT, is_inhib));
                 added += 1;
             }
         }
     }
-    
+
     for (src, tgt, w, is_inhib) in new_synapses {
         graph.connect(src, tgt, w, 0, is_inhib, false);
     }
-    
-    // Re-optimize memory layout and spatial voxel grid after adding new orphan-saving synapses
+
     graph.optimize_memory_layout();
     graph.rebuild_voxel_grid();
     println!("Network generation complete.");
@@ -387,7 +373,7 @@ pub async fn run_benchmark_mode(neurons_count: usize, synapses_count: usize, tot
         if loaded_graph.neurons.len() == neurons_count {
             println!("Awakening network from brain_save.bin (Tick {})...", loaded_snapshot.current_tick);
             start_tick = loaded_snapshot.current_tick;
-            loaded_graph.force_sync_gpu(); // <--- CRITICAL (Phase 50.1)
+            loaded_graph.force_sync_gpu();
             loaded_graph
         } else {
             println!("Saved network size ({}) does not match requested size ({}). Generating new network...", loaded_graph.neurons.len(), neurons_count);
@@ -397,24 +383,25 @@ pub async fn run_benchmark_mode(neurons_count: usize, synapses_count: usize, tot
         setup_benchmark(neurons_count, synapses_count)
     };
     println!("Executing BENCHMARK for {} ticks...", total_ticks);
-    
+
     let mut current_env = Environment {
-        global_oxygen_level: DEFAULT_OXYGEN,  
+        global_oxygen_level: DEFAULT_OXYGEN,
         global_glucose_level: DEFAULT_GLUCOSE,
-        dopamine_multiplier: DEFAULT_DOPAMINE, 
+        dopamine_multiplier: DEFAULT_DOPAMINE,
         toxin_levels: DEFAULT_TOXINS,
-        light_level: DEFAULT_LIGHT, stdp_learning_rate: 0.01,
-            wakefulness_multiplier: 1.0,
-            thermal_noise_scale: 1.0,
+        light_level: DEFAULT_LIGHT,
+        stdp_learning_rate: BENCH_STDP_LR,
+        wakefulness_multiplier: WAKEFULNESS_BASELINE,
+        thermal_noise_scale: BENCH_THERMAL_NOISE_SCALE,
     };
-    
-        let mut stimulus_service = stimulus::StimulusService::new(STIMULUS_DEFAULT_INTERVAL);
-    
+
+    let mut stimulus_service = stimulus::StimulusService::new(STIMULUS_DEFAULT_INTERVAL);
+
     let mut sensory_hub = SensoryHub::new();
     sensory_hub.build_mapping(&graph);
     let total_elements = graph.neurons.len() + graph.synapses.len();
-    let sampling_interval = (total_elements as f32 / 1000.0).ceil() as u32;
-    let sampling_interval = if sampling_interval < 1 { 1 } else { sampling_interval };
+    let sampling_interval = (total_elements as f32 / UI_SAMPLING_DIVISOR).ceil() as u32;
+    let sampling_interval = sampling_interval.max(1);
     let expected_capacity = (total_ticks / sampling_interval) as usize + 1;
     let mut data = BenchmarkData {
         ticks: Vec::with_capacity(expected_capacity),
@@ -1520,6 +1507,7 @@ pub async fn run_mnist_mode(
     load_path: Option<String>,
     arch: crate::mnist::pipeline::MnistArch,
     ablation: crate::mnist::pipeline::MnistAblation,
+    sleep_every: Option<usize>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     use crate::mnist::pipeline::MnistPipeline;
     use crate::mnist::MnistDataset;
@@ -1529,12 +1517,20 @@ pub async fn run_mnist_mode(
     let mut pipeline = MnistPipeline::new(arch, ablation);
     if let Some(path) = &load_path {
         if let Some(snapshot) = crate::engine::snapshot::BrainSnapshot::load_from_disk(path) {
-            println!("Brain loaded from {}", path);
-            pipeline.graph = snapshot.graph;
-            pipeline.graph.output_layer_start = None;
-            pipeline.graph.output_layer_end = None;
+            pipeline
+                .restore_from_snapshot(snapshot.graph, snapshot.current_tick)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+            println!(
+                "Brain restored from {} (tick={}, images_seen={}, post_sleep_sparse={})",
+                path, pipeline.current_tick, pipeline.images_seen, pipeline.post_sleep_sparse
+            );
         }
     }
+
+    let warmup_end = match arch {
+        crate::mnist::pipeline::MnistArch::Stage3A => MNIST_3A_L1_WARMUP_IMAGES,
+        crate::mnist::pipeline::MnistArch::Stage3B { .. } => MNIST_L2_WARMUP_END_IMAGES,
+    };
 
     if let Some(tx_chan) = tx.as_ref() {
         broadcast_initial_state(tx_chan, &pipeline.graph);
@@ -1642,6 +1638,43 @@ pub async fn run_mnist_mode(
             fewshot_acc = Some(acc);
             println!("[CHECKPOINT 20%] Unseen t10k Accuracy @ {} train imgs: {:.2}%", idx + 1, acc);
         }
+
+        if !is_inference && ablation != crate::mnist::pipeline::MnistAblation::SleepMetaOff {
+            if let Some(period) = sleep_every {
+                if idx + 1 > warmup_end && (idx + 1 - warmup_end) % period == 0 && idx + 1 < stream_len {
+                    let s_stats = pipeline.run_nrem_sleep_consolidation(NREM_SLEEP_BLOCK_TICKS);
+                    println!(
+                        "[NREM SLEEP] Image #{}: ticks={}, sleep_spk={}, pruned={}, downscaled={}, mean_ATP={:.1}",
+                        idx + 1, s_stats.ticks_run, s_stats.sleep_spikes, s_stats.pruned_synapses,
+                        s_stats.downscaled_synapses, s_stats.mean_atp_after
+                    );
+                }
+            }
+        }
+    }
+
+    if !is_inference
+        && ablation != crate::mnist::pipeline::MnistAblation::SleepMetaOff
+        && stream_len > warmup_end
+    {
+        let p_before = pipeline.graph.measure_four_term_atp_power(0, EVAL_ZERO_POINTS);
+        let sleep_ticks = if stream_len >= MNIST_FULL_EVAL_MIN_IMAGES {
+            EVAL_AXIS6_SLEEP_TICKS
+        } else {
+            NREM_SLEEP_BLOCK_TICKS
+        };
+        let s_stats = pipeline.run_nrem_sleep_consolidation(sleep_ticks);
+        let p_after = pipeline.graph.measure_four_term_atp_power(0, EVAL_ZERO_POINTS);
+        println!(
+            "[NREM SLEEP CONSOLIDATION] ticks={}, sleep_spk={}, downscaled={}, pruned={}, mean_ATP={:.1}, rest_power={:.2}->{:.2} ATP/tick",
+            s_stats.ticks_run,
+            s_stats.sleep_spikes,
+            s_stats.downscaled_synapses,
+            s_stats.pruned_synapses,
+            s_stats.mean_atp_after,
+            p_before.total,
+            p_after.total
+        );
     }
 
     if let Some(path) = save_path {

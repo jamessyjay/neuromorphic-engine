@@ -181,6 +181,62 @@ impl MnistPipeline {
         }
     }
 
+    /// Restores trained network state from a disk snapshot while preserving MNIST layer ranges and rebuilding indices.
+    pub fn restore_from_snapshot(
+        &mut self,
+        mut graph: NetworkGraph,
+        current_tick: u32,
+    ) -> Result<(), String> {
+        let expected = self.graph.neurons.len();
+        let actual = graph.neurons.len();
+        if actual != expected {
+            return Err(format!(
+                "Snapshot neuron count {} does not match {:?} network size {}",
+                actual, self.arch, expected
+            ));
+        }
+
+        graph.output_layer_start = None;
+        graph.output_layer_end = None;
+        graph.sync_total_in_weights();
+        graph.rebuild_voxel_grid();
+        graph.rebuild_event_index();
+
+        self.target_syn_ranges = Self::build_target_syn_ranges(&graph);
+        if let MnistArch::Stage3B { .. } = self.arch {
+            if let Some(prev_s1) = self.s1_spans.as_ref() {
+                self.s1_spans = Some(Self::index_column_spans(
+                    &graph,
+                    self.l1_range.0,
+                    MNIST_3B_S1_MAPS,
+                    MNIST_3B_S1_GRID * MNIST_3B_S1_GRID,
+                    prev_s1.slot_len,
+                ));
+            }
+            if let (Some(prev_s2), Some((l2_s, _))) = (self.s2_spans.as_ref(), self.l2_range) {
+                self.s2_spans = Some(Self::index_column_spans(
+                    &graph,
+                    l2_s,
+                    MNIST_3B_S2_MAPS,
+                    MNIST_3B_S2_GRID * MNIST_3B_S2_GRID,
+                    prev_s2.slot_len,
+                ));
+            }
+        }
+
+        let (ret_s, ret_n) = self.retina_range;
+        let ret_end = (ret_s + ret_n).min(actual);
+        let thresh_half = NREM_POST_SLEEP_RETINA_THETA_MV * EPROP_PRE_ELIG_BASE;
+        self.post_sleep_sparse = graph.neurons[ret_s..ret_end]
+            .iter()
+            .any(|n| n.threshold_offset >= thresh_half);
+
+        self.graph = graph;
+        self.current_tick = current_tick;
+        self.images_seen = (current_tick / self.trial_ticks().max(1)) as usize;
+        Ok(())
+    }
+
     /// Output neuron range `(start, len)` used by visualizers and diagnostics.
     pub fn output_range(&self) -> (usize, usize) {
         self.out_range
@@ -824,7 +880,7 @@ impl MnistPipeline {
         let mut starts = vec![usize::MAX; num_maps * num_cols];
         let total = num_maps * num_cols;
         for (syn_idx, s) in graph.synapses.iter().enumerate() {
-            if (s.flags & SYNAPSE_FLAG_UNSUPERVISED) == 0 || s.weight < SYNAPSE_TOMBSTONE_THRESHOLD {
+            if (s.flags & SYNAPSE_FLAG_UNSUPERVISED) == 0 {
                 continue;
             }
             let tid = s.target_id as usize;

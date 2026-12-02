@@ -264,3 +264,31 @@ fn test_ltp_selective_malkin_and_reconsolidation() {
         MNIST_MATURE_ENERGY_BUDGET_Q8
     );
 }
+
+#[test]
+fn test_mnist_pipeline_restore_from_snapshot_rebuilds_indices() {
+    let mut src = MnistPipeline::new(
+        MnistArch::Stage3B { shared_weights: true },
+        MnistAblation::None,
+    );
+    let _stats = src.run_nrem_sleep_consolidation(40);
+    assert!(src.post_sleep_sparse);
+    src.current_tick = src.trial_ticks() * 12;
+
+    let mut dst = MnistPipeline::new(
+        MnistArch::Stage3B { shared_weights: true },
+        MnistAblation::None,
+    );
+    dst.restore_from_snapshot(src.graph.clone(), src.current_tick)
+        .expect("matching Stage3B snapshot should restore cleanly");
+    assert_eq!(dst.current_tick, src.current_tick);
+    assert_eq!(dst.images_seen, 12);
+    assert!(dst.post_sleep_sparse);
+
+    let blank_img = vec![0.0f32; MNIST_IMG_PIXELS];
+    let _res = dst.present_image(&blank_img, 0, true, false, |_, _, _, _, _| {});
+
+    let mut mismatch = MnistPipeline::new(MnistArch::Stage3A, MnistAblation::None);
+    let err = mismatch.restore_from_snapshot(src.graph, 0);
+    assert!(err.is_err(), "Stage3B graph must fail validation on Stage3A pipeline");
+}

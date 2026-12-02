@@ -43,6 +43,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut eval_out = String::from("reports/eval_latest.json");
     let mut mnist_arch_str = String::from("3a");
     let mut mnist_ablation_str = String::from("none");
+    let mut sleep_every: Option<usize> = None;
     
     if is_ui_test {
         parsed_ticks = 50_000;
@@ -98,6 +99,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return Err("Missing value for --ablation (expected none, stdp-off, atp-off, istdp-off, or sleep-off)".into());
             }
             mnist_ablation_str = args[i + 1].to_lowercase();
+        }
+        if args[i] == "--sleep-every" {
+            if i + 1 >= args.len() {
+                return Err("Missing value for --sleep-every (expected positive integer image interval)".into());
+            }
+            let parsed = args[i + 1].parse::<usize>().map_err(|_| {
+                format!("Invalid --sleep-every value '{}' (expected positive integer)", args[i + 1])
+            })?;
+            if parsed == 0 {
+                return Err("--sleep-every must be > 0".into());
+            }
+            sleep_every = Some(parsed);
         }
     }
 
@@ -191,6 +204,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             load_path.clone(),
             mnist_arch,
             mnist_ablation,
+            sleep_every,
         ).await?;
         println!("✅ MNIST Simulation finished.");
         return Ok(());
